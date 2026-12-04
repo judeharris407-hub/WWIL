@@ -30,6 +30,7 @@ export interface DatabaseParcel {
   dest_lng: number;
   current_lat: number;
   current_lng: number;
+  manual_pin_override?: boolean;
   transport_mode: 'Air Freight' | 'Ocean Freight' | 'Ground Logistics' | string;
   status: 'Order Received' | 'In Transit' | 'On Hold' | 'Out for Delivery' | 'Delivered' | string;
   estimated_delivery?: string;

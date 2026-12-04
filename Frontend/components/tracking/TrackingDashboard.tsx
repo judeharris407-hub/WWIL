@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import { 
   Plane, 
   Ship, 
@@ -11,12 +10,12 @@ import {
   Clock, 
   MapPin, 
   Package, 
-  Download, 
   Copy, 
   Search,
   ShieldCheck,
   RefreshCw,
-  AlertTriangle
+  AlertTriangle,
+  X
 } from 'lucide-react';
 import { 
   getShipmentById, 
@@ -25,8 +24,9 @@ import {
   mockShipments 
 } from '@/lib/trackingData';
 import { getApiBaseUrl } from '@/lib/api';
-import { TransGlobeEmblem } from '@/components/TransGlobeLogo';
 import { calculateLivePosition } from '@/utils/routeInterpolation';
+import ConsignmentManifestDetails from '@/components/tracking/ConsignmentManifestDetails';
+import { downloadShipmentManifestPdf } from '@/utils/manifestPdf';
 
 // Dynamically import LiveMap with SSR disabled (mandatory for Leaflet in Next.js)
 const LiveMap = dynamic(() => import('@/components/tracking/LiveMap'), {
@@ -52,6 +52,8 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
   );
   const [copied, setCopied] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Lightweight 15-second client-side interval to update live interpolated telemetry in local state
@@ -81,6 +83,7 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
     shipment?.destination?.lng,
     shipment?.currentLocation?.lat,
     shipment?.currentLocation?.lng,
+    shipment?.manual_pin_override,
   ]);
 
   // Fetch tracking data from Express API with fallback
@@ -169,6 +172,32 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
       setTimeout(() => setCopied(false), 2500);
     }
   };
+
+  const handleDownloadManifestPdf = () => {
+    if (!shipment || isGeneratingPdf) return;
+    setIsGeneratingPdf(true);
+    try {
+      const filename = downloadShipmentManifestPdf(shipment);
+      setNotification({
+        type: 'success',
+        message: `Manifest ${filename} generated and download started.`,
+      });
+    } catch (err) {
+      console.error('[PDF Manifest Error]:', err);
+      setNotification({
+        type: 'error',
+        message: 'Unable to generate PDF manifest. Please try again.',
+      });
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!notification) return;
+    const timer = setTimeout(() => setNotification(null), 4500);
+    return () => clearTimeout(timer);
+  }, [notification]);
 
   // Dynamic Background Image based on Means of Transportation
   const getBackgroundImage = () => {
@@ -261,6 +290,34 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] py-10 lg:py-16">
+      {/* Non-blocking Toast Notification */}
+      {notification && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-6 right-6 z-50 max-w-md flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border text-xs font-semibold transition-all ${
+            notification.type === 'success'
+              ? 'bg-[#0F172A] text-white border-[#2563EB]/60'
+              : 'bg-rose-950 text-rose-100 border-rose-500/60'
+          }`}
+        >
+          {notification.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+          )}
+          <span className="leading-snug">{notification.message}</span>
+          <button
+            type="button"
+            onClick={() => setNotification(null)}
+            className="ml-1 p-1 rounded-md text-slate-400 hover:text-white transition-colors"
+            aria-label="Dismiss notification"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
         
         {/* =================================================================== */}
@@ -511,69 +568,12 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
               </div>
             </div>
 
-            {/* 3. SHIPMENT OVERVIEW CARD */}
-            <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-6 mb-6 border-b border-slate-100 gap-4">
-                <div className="flex items-start gap-4">
-                  <div className="p-1 rounded-xl bg-slate-900 shadow-md shrink-0">
-                    <TransGlobeEmblem className="w-11 h-11" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs uppercase font-bold text-slate-400 tracking-wider">
-                        Consignment Overview
-                      </span>
-                      <span className="text-[10px] font-mono uppercase bg-blue-50 text-[#2563EB] font-bold px-2 py-0.5 rounded border border-blue-200/60">
-                        Official Waybill
-                      </span>
-                    </div>
-                    <h3 className="font-display font-extrabold text-2xl text-slate-900">
-                      Logistics Routing &amp; Manifest Details
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Shipper: <strong className="text-slate-800">{shipment.senderName || 'Authorized Enterprise Shipper'}</strong> &bull; Consignee: <strong className="text-slate-800">{shipment.receiverName || 'Destination Terminal Client'}</strong>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => alert(`Official Manifest for ${shipment.id} successfully generated and downloaded.`)}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors shadow-sm"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download Manifest PDF</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 sm:p-5 bg-slate-50 rounded-xl border border-slate-200">
-                <div>
-                  <span className="text-[11px] font-medium text-slate-500 block">Origin Terminal</span>
-                  <strong className="text-sm font-bold text-slate-900 block truncate">{shipment.origin.name}</strong>
-                  <span className="text-[11px] text-slate-400 truncate block">{shipment.origin.country}</span>
-                </div>
-
-                <div>
-                  <span className="text-[11px] font-medium text-slate-500 block">Destination Port</span>
-                  <strong className="text-sm font-bold text-slate-900 block truncate">{shipment.destination.name}</strong>
-                  <span className="text-[11px] text-slate-400 truncate block">{shipment.destination.country}</span>
-                </div>
-
-                <div>
-                  <span className="text-[11px] font-medium text-slate-500 block">Estimated Arrival</span>
-                  <strong className="text-sm font-bold text-[#2563EB] font-mono block truncate">{shipment.eta}</strong>
-                  <span className="text-[11px] text-slate-400 truncate block">{shipment.serviceLevel}</span>
-                </div>
-
-                <div>
-                  <span className="text-[11px] font-medium text-slate-500 block">Cargo Payload</span>
-                  <strong className="text-sm font-bold text-slate-900 font-mono block truncate">{shipment.weight}</strong>
-                  <span className="text-[11px] text-slate-400 font-mono truncate block">{shipment.pieces}</span>
-                </div>
-              </div>
-            </div>
+            {/* 3. EXPANDED CONSIGNMENT & MANIFEST DETAILS */}
+            <ConsignmentManifestDetails
+              shipment={shipment}
+              onDownloadPdf={handleDownloadManifestPdf}
+              isGeneratingPdf={isGeneratingPdf}
+            />
 
             {/* 4. INTERACTIVE REACT-LEAFLET MAP */}
             <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200 space-y-4">

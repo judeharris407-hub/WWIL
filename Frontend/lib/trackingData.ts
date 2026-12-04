@@ -6,18 +6,43 @@ export interface Checkpoint {
   completed: boolean;
 }
 
+export interface PackageItem {
+  id?: string | number;
+  description?: string;
+  quantity?: string | number;
+  packageType?: string;
+  weight?: string;
+  dimensions?: string;
+  volume?: string;
+  reference?: string;
+}
+
 export interface Shipment {
   id: string;
   dbId?: number;
   type: 'Air' | 'Ocean' | 'Ground';
+  transportMode?: string;
   carrier: string;
   conveyance: string;
+  referenceNo?: string;
   senderName?: string;
+  senderCompany?: string;
+  senderAddress?: string;
   senderPhone?: string;
+  senderEmail?: string;
   receiverName?: string;
+  receiverCompany?: string;
+  receiverAddress?: string;
   recipientPhone?: string;
   recipientEmail?: string;
   description?: string;
+  quantity?: string | number;
+  dimensions?: string;
+  volumeCbm?: string;
+  volumetricWeight?: string;
+  paymentMode?: string;
+  remarks?: string;
+  packages?: PackageItem[];
   origin: {
     name: string;
     portCode: string;
@@ -37,6 +62,7 @@ export interface Shipment {
     lat: number;
     lng: number;
   };
+  manual_pin_override?: boolean;
   status: 'Order Received' | 'In Transit' | 'On Hold / Customs' | 'Out for Delivery' | 'Delivered';
   statusStep: 1 | 2 | 3 | 4 | 5; // 1: Order Received, 2: In Transit, 3: On Hold/Customs, 4: Out for Delivery, 5: Delivered
   eta: string;
@@ -210,7 +236,38 @@ export function updateShipmentLocation(
       lat,
       lng,
     },
+    manual_pin_override: true,
     routeCoordinates: [...target.routeCoordinates, [lat, lng]],
+    checkpoints: [...target.checkpoints, newCheckpoint],
+    lastUpdated: 'Just now',
+  };
+
+  upsertShipment(updated);
+  return updated;
+}
+
+// Clear manual pin override to re-enable automatic ETA interpolation
+export function resetShipmentAutoEta(id: string): Shipment | null {
+  const current = getStoredShipments();
+  if (!current[id]) return null;
+
+  const target = current[id];
+  const newCheckpoint: Checkpoint = {
+    time: new Date().toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+    location: target.currentLocation.name,
+    title: 'Auto-ETA Telemetry Resumed',
+    detail: 'Manual pin override cleared; reverted to automatic ETA geodesic interpolation.',
+    completed: true,
+  };
+
+  const updated: Shipment = {
+    ...target,
+    manual_pin_override: false,
     checkpoints: [...target.checkpoints, newCheckpoint],
     lastUpdated: 'Just now',
   };
@@ -355,51 +412,115 @@ export function transformBackendParcelToShipment(parcel: any): Shipment {
     }
   }
 
+  const rawPackages = Array.isArray(parcel.packages)
+    ? parcel.packages
+    : Array.isArray(parcel.items)
+    ? parcel.items
+    : Array.isArray(parcel.cargo_items)
+    ? parcel.cargo_items
+    : undefined;
+
+  const packages: PackageItem[] | undefined = rawPackages
+    ? rawPackages.map((pkg: any, idx: number) => ({
+        id: pkg.id ?? idx + 1,
+        description: pkg.description || pkg.name || pkg.cargo || undefined,
+        quantity: pkg.quantity ?? pkg.qty ?? pkg.pieces ?? undefined,
+        packageType: pkg.package_type || pkg.packageType || pkg.type || undefined,
+        weight: pkg.weight || (pkg.weight_kg ? `${pkg.weight_kg} kg` : undefined),
+        dimensions: pkg.dimensions || pkg.dims || undefined,
+        volume: pkg.volume || (pkg.volume_cbm ? `${pkg.volume_cbm} m³` : undefined),
+        reference: pkg.reference || pkg.sku || undefined,
+      }))
+    : undefined;
+
+  const departureRaw = parcel.departure_at || parcel.departureAt || parcel.pickup_date || parcel.pickupDate || parcel.created_at;
+  const formattedDeparture = departureRaw && !isNaN(new Date(departureRaw).getTime())
+    ? new Date(departureRaw).toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : 'Recent Dispatch';
+
+  const rawWeight = parcel.weight_kg ?? parcel.weightKg ?? parcel.weight;
+  const formattedWeight = rawWeight !== undefined && rawWeight !== null && String(rawWeight).trim() !== ''
+    ? (String(rawWeight).toLowerCase().includes('kg') || String(rawWeight).toLowerCase().includes('lb')
+        ? String(rawWeight).trim()
+        : `${String(rawWeight).trim()} kg`)
+    : '—';
+
+  const rawVolume = parcel.volume_cbm ?? parcel.volumeCbm ?? parcel.volume;
+  const formattedVolume = rawVolume !== undefined && rawVolume !== null && String(rawVolume).trim() !== ''
+    ? (String(rawVolume).toLowerCase().includes('cbm') || String(rawVolume).includes('m³') || String(rawVolume).includes('m3')
+        ? String(rawVolume).trim()
+        : `${String(rawVolume).trim()} m³`)
+    : undefined;
+
+  const originAddressStr = parcel.origin_address || parcel.originAddress || 'Origin Terminal';
+  const destAddressStr = parcel.destination_address || parcel.destinationAddress || 'Destination Terminal';
+
   return {
-    id: parcel.tracking_number,
+    id: parcel.tracking_number || parcel.trackingNumber,
     dbId: parcel.id,
     type,
-    carrier: parcel.carrier_name || (type === 'Air' ? 'TransGlobe Air Express Alliance' : type === 'Ocean' ? 'TransGlobe Ocean Liner Alliance' : 'TransGlobe Overland Freight Network'),
-    conveyance: parcel.vessel_or_flight || (type === 'Air' ? 'Flight TG-904 (Cargo Charter)' : type === 'Ocean' ? 'Vessel MAERSK (Voyage 2608W)' : 'Freight EV-Semi Unit #TX-4890'),
-    senderName: parcel.sender_name,
-    senderPhone: parcel.sender_phone,
-    receiverName: parcel.recipient_name,
-    recipientPhone: parcel.recipient_phone,
-    recipientEmail: parcel.recipient_email,
-    description: parcel.description,
+    transportMode: parcel.transport_mode || parcel.transportMode || `${type} Freight`,
+    carrier: parcel.carrier_name || parcel.carrierName || parcel.carrier || (type === 'Air' ? 'TransGlobe Air Express Alliance' : type === 'Ocean' ? 'TransGlobe Ocean Liner Alliance' : 'TransGlobe Overland Freight Network'),
+    conveyance: parcel.vessel_or_flight || parcel.vesselOrFlight || parcel.conveyance || (type === 'Air' ? 'Flight TG-904 (Cargo Charter)' : type === 'Ocean' ? 'Vessel MAERSK (Voyage 2608W)' : 'Freight EV-Semi Unit #TX-4890'),
+    referenceNo: parcel.reference_number || parcel.referenceNumber || parcel.reference_no || parcel.waybill_number || parcel.awb_number || parcel.bol_number || undefined,
+    senderName: parcel.sender_name || parcel.senderName,
+    senderCompany: parcel.sender_company || parcel.senderCompany || undefined,
+    senderAddress: parcel.sender_address || parcel.senderAddress || originAddressStr,
+    senderPhone: parcel.sender_phone || parcel.senderPhone || undefined,
+    senderEmail: parcel.sender_email || parcel.senderEmail || undefined,
+    receiverName: parcel.recipient_name || parcel.recipientName || parcel.receiver_name || parcel.receiverName,
+    receiverCompany: parcel.recipient_company || parcel.recipientCompany || parcel.receiver_company || parcel.receiverCompany || undefined,
+    receiverAddress: parcel.recipient_address || parcel.recipientAddress || parcel.receiver_address || parcel.receiverAddress || destAddressStr,
+    recipientPhone: parcel.recipient_phone || parcel.recipientPhone || parcel.receiver_phone || parcel.receiverPhone || undefined,
+    recipientEmail: parcel.recipient_email || parcel.recipientEmail || parcel.receiver_email || parcel.receiverEmail || undefined,
+    description: parcel.description || parcel.package_description || parcel.packageDescription || parcel.cargo_description || undefined,
+    quantity: parcel.quantity ?? parcel.total_pieces ?? parcel.package_count ?? parcel.pieces ?? undefined,
+    dimensions: parcel.dimensions || parcel.package_dimensions || undefined,
+    volumeCbm: formattedVolume,
+    volumetricWeight: parcel.volumetric_weight || parcel.volumetricWeight || undefined,
+    paymentMode: parcel.payment_mode || parcel.paymentMode || parcel.payment_method || parcel.freight_terms || parcel.incoterms || undefined,
+    remarks: parcel.remarks || parcel.comments || parcel.special_instructions || parcel.notes || undefined,
+    packages,
     origin: {
-      name: parcel.origin_address,
-      portCode: (parcel.origin_address.match(/\b([A-Z]{3,4})\b/) || [null, 'HUB'])[1] || 'HUB',
-      country: parcel.origin_address.split(',').pop()?.trim() || 'Global',
+      name: originAddressStr,
+      portCode: (originAddressStr.match(/\b([A-Z]{3,4})\b/) || [null, 'HUB'])[1] || 'HUB',
+      country: originAddressStr.split(',').pop()?.trim() || 'Global',
       lat: originLat,
       lng: originLng,
     },
     destination: {
-      name: parcel.destination_address,
-      portCode: (parcel.destination_address.match(/\b([A-Z]{3,4})\b/) || [null, 'HUB'])[1] || 'HUB',
-      country: parcel.destination_address.split(',').pop()?.trim() || 'Global',
+      name: destAddressStr,
+      portCode: (destAddressStr.match(/\b([A-Z]{3,4})\b/) || [null, 'HUB'])[1] || 'HUB',
+      country: destAddressStr.split(',').pop()?.trim() || 'Global',
       lat: destLat,
       lng: destLng,
     },
     currentLocation: {
-      name: parcel.current_location_name || parcel.origin_address,
+      name: parcel.current_location_name || parcel.currentLocationName || originAddressStr,
       lat: currentLat,
       lng: currentLng,
     },
+    manual_pin_override: Boolean(parcel.manual_pin_override ?? parcel.manualPinOverride),
     status,
     statusStep,
-    eta: parcel.estimated_delivery || 'In 2 Business Days',
-    departedAt: parcel.created_at ? new Date(parcel.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent Dispatch',
-    departure_at: parcel.departure_at || parcel.created_at,
-    eta_at: parcel.eta_at || undefined,
-    pieces: 'Commercial Pallets',
-    weight: parcel.weight_kg ? (parcel.weight_kg.includes('kg') ? parcel.weight_kg : `${parcel.weight_kg} kg`) : 'Standard Consignment',
-    serviceLevel: type === 'Air' ? 'Guaranteed Priority Air Freight' : type === 'Ocean' ? 'Guaranteed Ocean Liner FCL' : 'Dedicated Interstate Linehaul',
+    eta: parcel.estimated_delivery || parcel.estimatedDelivery || parcel.eta || 'Pending Schedule',
+    departedAt: formattedDeparture,
+    departure_at: parcel.departure_at || parcel.departureAt || parcel.created_at,
+    eta_at: parcel.eta_at || parcel.etaAt || undefined,
+    pieces: parcel.pieces ? String(parcel.pieces) : (parcel.quantity ? `${parcel.quantity} Units` : '—'),
+    weight: formattedWeight,
+    serviceLevel: parcel.service_level || parcel.serviceLevel || (type === 'Air' ? 'Guaranteed Priority Air Freight' : type === 'Ocean' ? 'Guaranteed Ocean Liner FCL' : 'Dedicated Interstate Linehaul'),
     routeCoordinates,
     checkpoints: checkpoints.length > 0 ? checkpoints : [
       {
         time: 'Initial Manifest',
-        location: parcel.origin_address,
+        location: originAddressStr,
         title: 'Shipment Manifested',
         detail: 'Consignment entered into TransGlobe international logistics network.',
         completed: true,

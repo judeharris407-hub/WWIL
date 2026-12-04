@@ -203,25 +203,41 @@ export function calculateLivePosition(parcel: any, now: number = Date.now()): La
   const originLat = hasOrigin ? Number(rawOriginLat) : destLat;
   const originLng = hasOrigin ? Number(rawOriginLng) : destLng;
 
-  const rawCurrentLat =
-    parcel.current_lat ?? parcel.currentLat ?? parcel.currentLocation?.lat ?? originLat;
-  const rawCurrentLng =
-    parcel.current_lng ?? parcel.currentLng ?? parcel.currentLocation?.lng ?? originLng;
+  // 1b. Resolve manual coordinate values explicitly
+  const rawExplicitCurrentLat = parcel.current_lat ?? parcel.currentLat ?? parcel.currentLocation?.lat;
+  const rawExplicitCurrentLng = parcel.current_lng ?? parcel.currentLng ?? parcel.currentLocation?.lng;
+  const hasExplicitCurrent =
+    rawExplicitCurrentLat !== undefined &&
+    rawExplicitCurrentLat !== null &&
+    !isNaN(Number(rawExplicitCurrentLat)) &&
+    rawExplicitCurrentLng !== undefined &&
+    rawExplicitCurrentLng !== null &&
+    !isNaN(Number(rawExplicitCurrentLng));
+
+  const rawCurrentLat = rawExplicitCurrentLat ?? originLat;
+  const rawCurrentLng = rawExplicitCurrentLng ?? originLng;
   const currentLat = Number(rawCurrentLat ?? originLat);
   const currentLng = Number(rawCurrentLng ?? originLng);
 
-  // 2. Status inspection
+  // 2. Status & manual pin override inspection
   const status = (parcel.status || '').toString().trim().toLowerCase();
+  const isDelivered = status === 'delivered' || (status.includes('deliver') && !status.includes('out'));
 
-  // If Delivered -> return destination coordinates
-  if (status === 'delivered' || status.includes('deliver')) {
+  // Priority 1: If Delivered -> return destination coordinates
+  if (isDelivered) {
     if (hasDest) {
       return { lat: destLat, lng: destLng };
     }
     return { lat: currentLat, lng: currentLng };
   }
 
-  // If On Hold / Customs Hold -> freeze movement at stored coordinates
+  // Priority 2: If admin manually adjusted the pin -> return stored manual coordinates without ETA interpolation
+  const isManualOverride = (parcel.manual_pin_override ?? parcel.manualPinOverride) === true;
+  if (isManualOverride && hasExplicitCurrent) {
+    return { lat: Number(rawExplicitCurrentLat), lng: Number(rawExplicitCurrentLng) };
+  }
+
+  // Priority 3: If On Hold / Customs Hold -> freeze movement at stored coordinates
   if (status === 'on hold' || status === 'customs hold' || status.includes('hold')) {
     return { lat: currentLat, lng: currentLng };
   }

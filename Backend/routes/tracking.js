@@ -93,6 +93,7 @@ router.get('/:trackingNumber', async (req, res) => {
         dest_lng: parcel.dest_lng ? parseFloat(parcel.dest_lng) : null,
         current_lat: parcel.current_lat ? parseFloat(parcel.current_lat) : null,
         current_lng: parcel.current_lng ? parseFloat(parcel.current_lng) : null,
+        manual_pin_override: Boolean(parcel.manual_pin_override),
         transport_mode: parcel.transport_mode,
         status: parcel.status,
         estimated_delivery: parcel.estimated_delivery,

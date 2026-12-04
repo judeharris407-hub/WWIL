@@ -371,20 +371,43 @@ router.patch('/:id/status', async (req, res) => {
  */
 router.patch('/:id/location', async (req, res) => {
   const { id } = req.params;
-  const { current_lat, current_lng, location_name, notes, status } = req.body;
+  const {
+    current_lat,
+    current_lng,
+    location_name,
+    notes,
+    status,
+    manual_pin_override,
+    manualPinOverride,
+  } = req.body;
 
-  if (current_lat === undefined || current_lng === undefined) {
+  const explicitOverride = manual_pin_override !== undefined ? manual_pin_override : manualPinOverride;
+  const isResetting = explicitOverride === false;
+  const resolvedOverride = isResetting ? false : true;
+
+  if (!isResetting && (current_lat === undefined || current_lng === undefined)) {
     return res.status(400).json({ success: false, error: 'Latitude and Longitude are required.' });
   }
 
   try {
     const updateSql = `
       UPDATE parcels 
-      SET current_lat = $1, current_lng = $2, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $3
+      SET
+        current_lat = COALESCE($1, current_lat),
+        current_lng = COALESCE($2, current_lng),
+        current_location_name = COALESCE($3, current_location_name),
+        manual_pin_override = $4,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = $5
       RETURNING *
     `;
-    const updateResult = await query(updateSql, [current_lat, current_lng, id]);
+    const updateResult = await query(updateSql, [
+      current_lat ?? null,
+      current_lng ?? null,
+      location_name ?? null,
+      resolvedOverride,
+      id,
+    ]);
 
     if (updateResult.rows.length === 0) {
       return res.status(404).json({ success: false, error: 'Parcel not found.' });
@@ -398,19 +421,25 @@ router.patch('/:id/location', async (req, res) => {
       VALUES ($1, $2, $3, $4, $5, $6)
       RETURNING *
     `;
+    const effectiveLat = current_lat ?? parcel.current_lat;
+    const effectiveLng = current_lng ?? parcel.current_lng;
     const historyParams = [
       parcel.id,
       status || parcel.status,
-      location_name || `Waypoint (${Number(current_lat).toFixed(4)}°, ${Number(current_lng).toFixed(4)}°)`,
-      current_lat,
-      current_lng,
-      notes || 'GPS waypoint telemetry calibrated by WWIL logistics controller.',
+      location_name || parcel.current_location_name || `Waypoint (${Number(effectiveLat).toFixed(4)}°, ${Number(effectiveLng).toFixed(4)}°)`,
+      effectiveLat,
+      effectiveLng,
+      notes || (isResetting
+        ? 'Manual pin override cleared; reverted to Auto-ETA interpolation.'
+        : 'GPS waypoint telemetry calibrated by WWIL logistics controller.'),
     ];
     await query(historySql, historyParams);
 
     return res.json({
       success: true,
-      message: `GPS coordinates for ${parcel.tracking_number} calibrated.`,
+      message: isResetting
+        ? `GPS tracking for ${parcel.tracking_number} reset to Auto-ETA.`
+        : `GPS coordinates for ${parcel.tracking_number} calibrated.`,
       parcel,
     });
   } catch (error) {

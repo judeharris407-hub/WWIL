@@ -37,6 +37,7 @@ import {
   updateShipmentStatus, 
   updateShipmentMode, 
   updateShipmentLocation, 
+  resetShipmentAutoEta,
   deleteShipment, 
   resetShipmentsToDefault,
   transformBackendParcelToShipment
@@ -288,6 +289,7 @@ export default function AdminDashboardPage() {
           current_lng: editLng,
           location_name: checkpointLocation || `Waypoint (${editLat.toFixed(2)}°, ${editLng.toFixed(2)}°)`,
           notes: checkpointDetail || 'Location telemetry recorded by TransGlobe logistics controller.',
+          manual_pin_override: true,
         }),
       });
     } catch (err) {
@@ -304,7 +306,37 @@ export default function AdminDashboardPage() {
     );
 
     setLocationModalOpen(false);
-    showToast(`Updated GPS coordinates for ${activeShipmentId} & logged new checkpoint!`);
+    showToast(`Manual Pin Locked for ${activeShipmentId} & logged new checkpoint!`);
+    loadShipments();
+  };
+
+  // Reset Manual Pin Override back to Auto-ETA Interpolation
+  const handleResetToAutoEta = async () => {
+    if (!activeShipmentId) return;
+
+    const targetShipment = shipments[activeShipmentId];
+    const apiUrl = getApiBaseUrl();
+    const dbIdentifier = targetShipment?.dbId || activeShipmentId;
+
+    try {
+      await fetch(`${apiUrl}/parcels/${dbIdentifier}/location`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminUser?.token || ''}`,
+        },
+        body: JSON.stringify({
+          manual_pin_override: false,
+          notes: 'Manual pin override cleared; reverted to automatic ETA interpolation.',
+        }),
+      });
+    } catch (err) {
+      console.warn('API reset Auto-ETA fallback:', err);
+    }
+
+    resetShipmentAutoEta(activeShipmentId);
+    setLocationModalOpen(false);
+    showToast(`Consignment ${activeShipmentId} reset to Auto-ETA tracking!`);
     loadShipments();
   };
 
@@ -770,13 +802,24 @@ export default function AdminDashboardPage() {
 
                       {/* Current Location & GPS */}
                       <td className="px-6 py-4">
-                        <div className="space-y-0.5">
+                        <div className="space-y-1">
                           <span className="font-medium text-slate-700 block truncate max-w-[180px]">
                             {s.currentLocation.name}
                           </span>
                           <span className="text-[10px] font-mono text-[#2563EB] block">
                             {s.currentLocation.lat.toFixed(2)}°, {s.currentLocation.lng.toFixed(2)}°
                           </span>
+                          {s.manual_pin_override ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                              <MapPin className="w-2.5 h-2.5" />
+                              Manual Pin Locked
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-[#2563EB] border border-blue-200/70">
+                              <Navigation className="w-2.5 h-2.5" />
+                              Auto-ETA Active
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -847,18 +890,31 @@ export default function AdminDashboardPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-sm">
           <div className="bg-white rounded-2xl w-[95vw] max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
             
-            <div className="p-5 sm:p-6 bg-wwil-navy-900 text-white flex items-center justify-between">
+            <div className="p-5 sm:p-6 bg-wwil-navy-900 text-white flex items-center justify-between gap-4">
               <div>
-                <span className="text-xs uppercase font-bold text-[#2563EB] tracking-wider block">
-                  Interactive Telemetry Calibrator
-                </span>
+                <div className="flex flex-wrap items-center gap-2 mb-0.5">
+                  <span className="text-xs uppercase font-bold text-[#2563EB] tracking-wider">
+                    Interactive Telemetry Calibrator
+                  </span>
+                  {shipments[activeShipmentId]?.manual_pin_override ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                      <MapPin className="w-2.5 h-2.5" />
+                      Manual Pin Locked
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-400/40">
+                      <Navigation className="w-2.5 h-2.5" />
+                      Auto-ETA Active
+                    </span>
+                  )}
+                </div>
                 <h3 className="font-display font-bold text-lg text-white">
                   Adjust Location Coordinates for {activeShipmentId}
                 </h3>
               </div>
               <button
                 onClick={() => setLocationModalOpen(false)}
-                className="w-8 h-8 rounded-lg bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
+                className="w-8 h-8 rounded-lg bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -951,22 +1007,39 @@ export default function AdminDashboardPage() {
 
             </div>
 
-            <div className="p-5 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-3">
+            <div className="p-5 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={() => setLocationModalOpen(false)}
-                className="px-4 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-medium transition-colors"
+                onClick={handleResetToAutoEta}
+                disabled={!shipments[activeShipmentId]?.manual_pin_override}
+                title={
+                  shipments[activeShipmentId]?.manual_pin_override
+                    ? 'Clear manual pin override and resume automatic ETA movement'
+                    : 'Auto-ETA interpolation is already active'
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
               >
-                Cancel
+                <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Reset to Auto-ETA</span>
               </button>
-              <button
-                type="button"
-                onClick={handleSaveLocation}
-                className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition-colors shadow-md"
-              >
-                <Save className="w-4 h-4" />
-                <span>Confirm &amp; Log Checkpoint</span>
-              </button>
+
+              <div className="flex items-center gap-3 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setLocationModalOpen(false)}
+                  className="px-4 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-medium transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveLocation}
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition-colors shadow-md"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>Confirm &amp; Lock Pin</span>
+                </button>
+              </div>
             </div>
 
           </div>

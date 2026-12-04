@@ -423,6 +423,14 @@ router.put('/:id', verifyAdminToken, async (req, res) => {
     origin_lng,
     dest_lat,
     dest_lng,
+    current_lat,
+    currentLat,
+    current_lng,
+    currentLng,
+    current_location_name,
+    currentLocationName,
+    manual_pin_override,
+    manualPinOverride,
     transport_mode,
     status,
     estimated_delivery,
@@ -445,6 +453,27 @@ router.put('/:id', verifyAdminToken, async (req, res) => {
   const resolvedRecipientPhone = recipient_phone || recipientPhone || null;
   const resolvedRecipientEmail = recipient_email || recipientEmail || null;
   const resolvedDescription = description || null;
+
+  const rawCurrentLat = current_lat ?? currentLat;
+  const rawCurrentLng = current_lng ?? currentLng;
+  const hasCurrentCoords =
+    rawCurrentLat !== undefined &&
+    rawCurrentLat !== null &&
+    !isNaN(Number(rawCurrentLat)) &&
+    rawCurrentLng !== undefined &&
+    rawCurrentLng !== null &&
+    !isNaN(Number(rawCurrentLng));
+  const resolvedCurrentLat = hasCurrentCoords ? Number(rawCurrentLat) : null;
+  const resolvedCurrentLng = hasCurrentCoords ? Number(rawCurrentLng) : null;
+  const resolvedCurrentLocationName = current_location_name || currentLocationName || null;
+
+  const explicitOverride = manual_pin_override !== undefined ? manual_pin_override : manualPinOverride;
+  let resolvedManualPinOverride = null;
+  if (explicitOverride === false) {
+    resolvedManualPinOverride = false;
+  } else if (explicitOverride === true || hasCurrentCoords) {
+    resolvedManualPinOverride = true;
+  }
 
   const rawDeparture = req.body.departure_at || req.body.departureAt || null;
   const resolvedDepartureAt = rawDeparture && !isNaN(new Date(rawDeparture).getTime()) ? new Date(rawDeparture).toISOString() : null;
@@ -504,8 +533,12 @@ router.put('/:id', verifyAdminToken, async (req, res) => {
         recipient_phone = COALESCE($20, recipient_phone),
         recipient_email = COALESCE($21, recipient_email),
         description = COALESCE($22, description),
+        current_lat = COALESCE($23, current_lat),
+        current_lng = COALESCE($24, current_lng),
+        current_location_name = COALESCE($25, current_location_name),
+        manual_pin_override = COALESCE($26, manual_pin_override),
         updated_at = CURRENT_TIMESTAMP
-      WHERE id = $23
+      WHERE id = $27
       RETURNING *
     `;
 
@@ -532,6 +565,10 @@ router.put('/:id', verifyAdminToken, async (req, res) => {
       resolvedRecipientPhone,
       resolvedRecipientEmail,
       resolvedDescription,
+      resolvedCurrentLat,
+      resolvedCurrentLng,
+      resolvedCurrentLocationName,
+      resolvedManualPinOverride,
       id,
     ];
 
@@ -605,18 +642,48 @@ router.put('/:id', verifyAdminToken, async (req, res) => {
  */
 router.patch('/:id/location', verifyAdminToken, validateBody(patchLocationSchema), async (req, res) => {
   const { id } = req.params;
-  const { current_lat, current_lng, location_name, notes, status } = req.body;
+  const {
+    current_lat,
+    currentLat,
+    lat,
+    latitude,
+    current_lng,
+    currentLng,
+    lng,
+    longitude,
+    location_name,
+    locationName,
+    notes,
+    status,
+    manual_pin_override,
+    manualPinOverride,
+  } = req.body;
 
-  // Validate coordinates
-  if (current_lat === undefined || current_lng === undefined || isNaN(Number(current_lat)) || isNaN(Number(current_lng))) {
+  const rawLat = current_lat ?? currentLat ?? lat ?? latitude;
+  const rawLng = current_lng ?? currentLng ?? lng ?? longitude;
+  const resolvedLocationInput = location_name ?? locationName ?? null;
+  const explicitOverride = manual_pin_override !== undefined ? manual_pin_override : manualPinOverride;
+  const isResettingToAutoEta = explicitOverride === false;
+  const resolvedManualPinOverride = isResettingToAutoEta ? false : true;
+
+  const hasCoords =
+    rawLat !== undefined &&
+    rawLat !== null &&
+    !isNaN(Number(rawLat)) &&
+    rawLng !== undefined &&
+    rawLng !== null &&
+    !isNaN(Number(rawLng));
+
+  // Validate coordinates unless resetting to Auto-ETA mode
+  if (!isResettingToAutoEta && !hasCoords) {
     return res.status(400).json({
       success: false,
       error: 'Valid numeric current_lat and current_lng coordinates are required.',
     });
   }
 
-  const latNum = Number(current_lat);
-  const lngNum = Number(current_lng);
+  const latNum = hasCoords ? Number(rawLat) : null;
+  const lngNum = hasCoords ? Number(rawLng) : null;
 
   const client = await pool.connect();
 
@@ -636,24 +703,26 @@ router.patch('/:id/location', verifyAdminToken, validateBody(patchLocationSchema
 
     await client.query('BEGIN');
 
-    // 2. Update parcels coordinates and optional location name
+    // 2. Update parcels coordinates, optional location name, and manual_pin_override flag
     const updateSql = `
       UPDATE parcels
       SET
-        current_lat = $1,
-        current_lng = $2,
+        current_lat = COALESCE($1, current_lat),
+        current_lng = COALESCE($2, current_lng),
         current_location_name = COALESCE($3, current_location_name),
         status = COALESCE($4, status),
+        manual_pin_override = $5,
         updated_at = CURRENT_TIMESTAMP
-      WHERE id = $5
+      WHERE id = $6
       RETURNING *
     `;
 
     const updateValues = [
       latNum,
       lngNum,
-      location_name || null,
+      resolvedLocationInput,
       status || null,
+      resolvedManualPinOverride,
       id,
     ];
 
@@ -676,17 +745,26 @@ router.patch('/:id/location', verifyAdminToken, validateBody(patchLocationSchema
       RETURNING *
     `;
 
-    const resolvedLocationName = location_name || 
-      `Waypoint (${latNum.toFixed(4)}°, ${lngNum.toFixed(4)}°)`;
+    const effectiveLat = latNum ?? updatedParcel.current_lat;
+    const effectiveLng = lngNum ?? updatedParcel.current_lng;
+    const resolvedLocationName =
+      resolvedLocationInput ||
+      (isResettingToAutoEta
+        ? updatedParcel.current_location_name || updatedParcel.origin_address
+        : `Waypoint (${Number(effectiveLat).toFixed(4)}°, ${Number(effectiveLng).toFixed(4)}°)`);
+
+    const defaultNote = isResettingToAutoEta
+      ? 'Manual pin override cleared; reverted to automatic ETA geodesic interpolation.'
+      : 'Live GPS telemetry manually calibrated via enterprise dispatch console.';
 
     const historyValues = [
       updatedParcel.id,
       updatedParcel.tracking_number,
       updatedParcel.status,
       resolvedLocationName,
-      latNum,
-      lngNum,
-      notes || 'Live GPS telemetry calibrated via enterprise dispatch console.',
+      effectiveLat,
+      effectiveLng,
+      notes || defaultNote,
     ];
 
     const historyRes = await client.query(historySql, historyValues);
@@ -694,14 +772,18 @@ router.patch('/:id/location', verifyAdminToken, validateBody(patchLocationSchema
 
     await client.query('COMMIT');
 
-    // Asynchronous non-blocking status/location email dispatch
-    sendStatusUpdateEmail(updatedParcel, newHistoryEntry || {}).catch((err) => {
-      console.warn('[Email Skipped - Non-blocking notice]:', err.message);
-    });
+    // Asynchronous non-blocking status/location email dispatch (skip email if just resetting mode)
+    if (!isResettingToAutoEta) {
+      sendStatusUpdateEmail(updatedParcel, newHistoryEntry || {}).catch((err) => {
+        console.warn('[Email Skipped - Non-blocking notice]:', err.message);
+      });
+    }
 
     return res.status(200).json({
       success: true,
-      message: `Live map position for ${updatedParcel.tracking_number} adjusted successfully.`,
+      message: isResettingToAutoEta
+        ? `Consignment ${updatedParcel.tracking_number} reset to Auto-ETA interpolation.`
+        : `Live map position for ${updatedParcel.tracking_number} adjusted successfully.`,
       parcel: updatedParcel,
       newCheckpoint: newHistoryEntry,
     });

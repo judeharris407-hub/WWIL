@@ -45,13 +45,15 @@ pool.query('SELECT NOW() AS current_time, current_database() AS db_name')
     console.log(`✅ [Database] Connected to Neon PostgreSQL database: "${db_name}"`);
     console.log(`   Database Server Time: ${current_time}`);
 
-    // Ensure interpolation timestamp columns exist
+    // Ensure interpolation timestamp and manual pin override columns exist
     try {
       await pool.query(`
         ALTER TABLE parcels 
         ADD COLUMN IF NOT EXISTS departure_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
         ALTER TABLE parcels 
         ADD COLUMN IF NOT EXISTS eta_at TIMESTAMP WITH TIME ZONE;
+        ALTER TABLE parcels
+        ADD COLUMN IF NOT EXISTS manual_pin_override BOOLEAN DEFAULT FALSE;
       `);
     } catch (migErr) {
       console.warn('⚠️ [Database] Schema check notice:', migErr.message);

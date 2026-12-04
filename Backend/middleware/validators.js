@@ -194,14 +194,17 @@ const patchLocationSchema = z.object({
   locationName: z.string().trim().max(255).optional().nullable(),
   status: z.string().trim().max(64).optional().nullable(),
   notes: z.string().trim().max(1000).optional().nullable(),
+  manual_pin_override: z.boolean().optional(),
+  manualPinOverride: z.boolean().optional(),
 }).refine(
   (data) => {
+    const isResettingAutoEta = data.manual_pin_override === false || data.manualPinOverride === false;
     const hasLat = data.current_lat !== undefined || data.currentLat !== undefined || data.lat !== undefined || data.latitude !== undefined;
     const hasLng = data.current_lng !== undefined || data.currentLng !== undefined || data.lng !== undefined || data.longitude !== undefined;
-    return hasLat && hasLng;
+    return isResettingAutoEta || (hasLat && hasLng);
   },
   {
-    message: 'Valid coordinates (latitude and longitude) are required.',
+    message: 'Valid coordinates (latitude and longitude) are required unless resetting manual_pin_override to false.',
   }
 );
 
