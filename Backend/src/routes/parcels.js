@@ -379,13 +379,28 @@ router.patch('/:id/location', async (req, res) => {
     status,
     manual_pin_override,
     manualPinOverride,
+    auto_eta_enabled,
+    autoEtaEnabled,
   } = req.body;
 
-  const explicitOverride = manual_pin_override !== undefined ? manual_pin_override : manualPinOverride;
-  const isResetting = explicitOverride === false;
-  const resolvedOverride = isResetting ? false : true;
+  const explicitAutoEta =
+    auto_eta_enabled !== undefined ? auto_eta_enabled : autoEtaEnabled;
+  const explicitOverride =
+    manual_pin_override !== undefined ? manual_pin_override : manualPinOverride;
 
-  if (!isResetting && (current_lat === undefined || current_lng === undefined)) {
+  let resolvedAutoEta = false;
+  let resolvedOverride = true;
+  if (typeof explicitAutoEta === 'boolean') {
+    resolvedAutoEta = explicitAutoEta;
+    resolvedOverride = !explicitAutoEta;
+  } else if (typeof explicitOverride === 'boolean') {
+    resolvedOverride = explicitOverride;
+    resolvedAutoEta = !explicitOverride;
+  }
+
+  const isToggling = typeof explicitAutoEta === 'boolean' || typeof explicitOverride === 'boolean';
+
+  if (!isToggling && (current_lat === undefined || current_lng === undefined)) {
     return res.status(400).json({ success: false, error: 'Latitude and Longitude are required.' });
   }
 
@@ -397,8 +412,9 @@ router.patch('/:id/location', async (req, res) => {
         current_lng = COALESCE($2, current_lng),
         current_location_name = COALESCE($3, current_location_name),
         manual_pin_override = $4,
+        auto_eta_enabled = $5,
         updated_at = CURRENT_TIMESTAMP
-      WHERE id = $5
+      WHERE id = $6
       RETURNING *
     `;
     const updateResult = await query(updateSql, [
@@ -406,6 +422,7 @@ router.patch('/:id/location', async (req, res) => {
       current_lng ?? null,
       location_name ?? null,
       resolvedOverride,
+      resolvedAutoEta,
       id,
     ]);
 
@@ -429,17 +446,17 @@ router.patch('/:id/location', async (req, res) => {
       location_name || parcel.current_location_name || `Waypoint (${Number(effectiveLat).toFixed(4)}°, ${Number(effectiveLng).toFixed(4)}°)`,
       effectiveLat,
       effectiveLng,
-      notes || (isResetting
-        ? 'Manual pin override cleared; reverted to Auto-ETA interpolation.'
-        : 'GPS waypoint telemetry calibrated by WWIL logistics controller.'),
+      notes || (resolvedAutoEta
+        ? 'Auto-ETA Movement enabled.'
+        : 'GPS waypoint locked under Manual Pin Control.'),
     ];
     await query(historySql, historyParams);
 
     return res.json({
       success: true,
-      message: isResetting
-        ? `GPS tracking for ${parcel.tracking_number} reset to Auto-ETA.`
-        : `GPS coordinates for ${parcel.tracking_number} calibrated.`,
+      message: resolvedAutoEta
+        ? `Auto-ETA Movement enabled for ${parcel.tracking_number}.`
+        : `Pin position saved for ${parcel.tracking_number} (Auto-ETA OFF).`,
       parcel,
     });
   } catch (error) {

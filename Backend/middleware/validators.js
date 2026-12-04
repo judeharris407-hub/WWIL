@@ -164,6 +164,8 @@ const createParcelSchema = z.object({
   weight: z.any().optional(),
   volume_cbm: z.any().optional(),
   volumeCbm: z.any().optional(),
+  auto_eta_enabled: z.boolean().optional(),
+  autoEtaEnabled: z.boolean().optional(),
 }).refine(
   (data) => {
     const trk = data.tracking_number || data.trackingNumber;
@@ -196,15 +198,21 @@ const patchLocationSchema = z.object({
   notes: z.string().trim().max(1000).optional().nullable(),
   manual_pin_override: z.boolean().optional(),
   manualPinOverride: z.boolean().optional(),
+  auto_eta_enabled: z.boolean().optional(),
+  autoEtaEnabled: z.boolean().optional(),
 }).refine(
   (data) => {
-    const isResettingAutoEta = data.manual_pin_override === false || data.manualPinOverride === false;
+    const isTogglingMode =
+      data.auto_eta_enabled !== undefined ||
+      data.autoEtaEnabled !== undefined ||
+      data.manual_pin_override !== undefined ||
+      data.manualPinOverride !== undefined;
     const hasLat = data.current_lat !== undefined || data.currentLat !== undefined || data.lat !== undefined || data.latitude !== undefined;
     const hasLng = data.current_lng !== undefined || data.currentLng !== undefined || data.lng !== undefined || data.longitude !== undefined;
-    return isResettingAutoEta || (hasLat && hasLng);
+    return isTogglingMode || (hasLat && hasLng);
   },
   {
-    message: 'Valid coordinates (latitude and longitude) are required unless resetting manual_pin_override to false.',
+    message: 'Valid coordinates (latitude and longitude) are required unless toggling auto_eta_enabled.',
   }
 );
 

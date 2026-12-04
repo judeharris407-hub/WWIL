@@ -15,22 +15,88 @@ interface AdminLocationMapProps {
   destCoords?: [number, number];
 }
 
-// Map Click Listener Component
+// Ensures Leaflet recalculates its container pixel geometry after modal mount/animations
+function MapSizeInvalidator() {
+  const map = useMap();
+
+  useEffect(() => {
+    map.invalidateSize({ animate: false });
+    const t1 = setTimeout(() => map.invalidateSize({ animate: false }), 60);
+    const t2 = setTimeout(() => map.invalidateSize({ animate: false }), 280);
+
+    const container = map.getContainer();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && container) {
+      observer = new ResizeObserver(() => {
+        map.invalidateSize({ animate: false });
+      });
+      observer.observe(container);
+    }
+
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      observer?.disconnect();
+    };
+  }, [map]);
+
+  return null;
+}
+
+// Map Click Listener Component: clicking anywhere immediately places the preview pin
 function MapClickEvents({ onMapClick }: { onMapClick: (lat: number, lng: number) => void }) {
   useMapEvents({
     click(e) {
-      onMapClick(e.latlng.lat, e.latlng.lng);
+      onMapClick(Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6)));
     },
   });
   return null;
 }
 
-// Center Updater
-function CenterUpdater({ lat, lng }: { lat: number; lng: number }) {
+// Fits initial route bounds when opening a shipment, without yanking the map during click/drag
+function ViewportController({
+  shipmentId,
+  lat,
+  lng,
+  originCoords,
+  destCoords,
+}: {
+  shipmentId?: string;
+  lat: number;
+  lng: number;
+  originCoords?: [number, number];
+  destCoords?: [number, number];
+}) {
   const map = useMap();
+  const initializedForIdRef = useRef<string | undefined>(undefined);
+
   useEffect(() => {
-    map.setView([lat, lng], map.getZoom(), { animate: true });
+    if (initializedForIdRef.current !== shipmentId) {
+      initializedForIdRef.current = shipmentId;
+      const points: [number, number][] = [[lat, lng]];
+      if (originCoords) points.push(originCoords);
+      if (destCoords) points.push(destCoords);
+
+      if (points.length > 1) {
+        try {
+          const bounds = L.latLngBounds(points);
+          map.fitBounds(bounds, { padding: [45, 45], maxZoom: 7, animate: false });
+          return;
+        } catch {
+          // Fall back to setView below
+        }
+      }
+      map.setView([lat, lng], 5, { animate: false });
+    }
+  }, [shipmentId, lat, lng, originCoords, destCoords, map]);
+
+  useEffect(() => {
+    // Only pan gently if the marker was moved outside the visible viewport (e.g. Reset to Origin or manual input)
+    if (!map.getBounds().contains([lat, lng])) {
+      map.panTo([lat, lng], { animate: true });
+    }
   }, [lat, lng, map]);
+
   return null;
 }
 
@@ -46,7 +112,7 @@ export default function AdminLocationMap({
   const markerRef = useRef<L.Marker>(null);
 
   // Compute clean unwrapped route directly from origin -> current pin -> destination
-  // so dragging the pin forward or backward never gets clamped or pulls stale forward legs.
+  // so dragging or clicking forward/backward always updates both legs accurately
   const { completedSegment, remainingSegment } = useMemo(() => {
     if (originCoords && destCoords) {
       return {
@@ -78,8 +144,9 @@ export default function AdminLocationMap({
             width: 44px;
             height: 44px;
             border-radius: 50%;
-            background-color: rgba(37, 99, 235, 0.4);
+            background-color: rgba(37, 99, 235, 0.35);
             animation: beaconPulse 1.6s infinite ease-out;
+            pointer-events: none;
           "></span>
           <div style="
             background-color: #2563EB;
@@ -97,7 +164,10 @@ export default function AdminLocationMap({
             position: relative;
             z-index: 10;
           ">
-            📍
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
+              <circle cx="12" cy="10" r="3" fill="#FFFFFF"/>
+            </svg>
           </div>
         </div>
       `,
@@ -166,7 +236,7 @@ export default function AdminLocationMap({
         const marker = markerRef.current;
         if (marker != null) {
           const newPos = marker.getLatLng();
-          onChange(newPos.lat, newPos.lng);
+          onChange(Number(newPos.lat.toFixed(6)), Number(newPos.lng.toFixed(6)));
         }
       },
     }),
@@ -180,7 +250,7 @@ export default function AdminLocationMap({
         zoom={5}
         scrollWheelZoom={true}
         touchZoom={true}
-        className="w-full h-full"
+        className="w-full h-full cursor-crosshair"
       >
         {/* Esri World Street - free, keyless, zero watermarks */}
         <TileLayer
@@ -189,7 +259,15 @@ export default function AdminLocationMap({
           maxZoom={19}
         />
 
-        <CenterUpdater lat={lat} lng={lng} />
+        <MapSizeInvalidator />
+
+        <ViewportController
+          shipmentId={shipmentId}
+          lat={lat}
+          lng={lng}
+          originCoords={originCoords}
+          destCoords={destCoords}
+        />
 
         <MapClickEvents
           onMapClick={(clickedLat, clickedLng) => {
@@ -202,6 +280,7 @@ export default function AdminLocationMap({
           <>
             <Polyline
               positions={completedSegment}
+              interactive={false}
               pathOptions={{
                 color: '#FFFFFF',
                 weight: 5.5,
@@ -210,6 +289,7 @@ export default function AdminLocationMap({
             />
             <Polyline
               positions={completedSegment}
+              interactive={false}
               pathOptions={{
                 color: '#2563EB',
                 weight: 4,
@@ -224,6 +304,7 @@ export default function AdminLocationMap({
           <>
             <Polyline
               positions={remainingSegment}
+              interactive={false}
               pathOptions={{
                 color: '#FFFFFF',
                 weight: 4.5,
@@ -233,6 +314,7 @@ export default function AdminLocationMap({
             />
             <Polyline
               positions={remainingSegment}
+              interactive={false}
               pathOptions={{
                 color: '#2563EB',
                 weight: 3,
@@ -245,29 +327,19 @@ export default function AdminLocationMap({
 
         {/* Origin Marker */}
         {originCoords && (
-          <Marker position={originCoords} icon={originIcon}>
-            <Popup>
-              <div className="p-1 text-xs font-semibold text-slate-800">
-                <span className="text-[#2563EB] font-bold">Origin:</span> Departure Terminal
-              </div>
-            </Popup>
-          </Marker>
+          <Marker position={originCoords} icon={originIcon} interactive={false} />
         )}
 
         {/* Destination Marker */}
         {destCoords && (
-          <Marker position={destCoords} icon={destIcon}>
-            <Popup>
-              <div className="p-1 text-xs font-semibold text-slate-800">
-                <span className="text-slate-900 font-bold">Destination:</span> Arrival Hub
-              </div>
-            </Popup>
-          </Marker>
+          <Marker position={destCoords} icon={destIcon} interactive={false} />
         )}
 
         {/* Draggable Active Waypoint Marker */}
         <Marker
           draggable={true}
+          autoPan={true}
+          zIndexOffset={1000}
           eventHandlers={eventHandlers}
           position={[lat, lng]}
           ref={markerRef}
@@ -289,7 +361,7 @@ export default function AdminLocationMap({
       <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-[400] bg-slate-900/90 text-white backdrop-blur-md px-3 py-2 rounded-lg text-xs flex flex-wrap items-center justify-between gap-3 border border-slate-700 shadow-md pointer-events-none">
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-[#2563EB] beacon-pulse"></span>
-          <span>Click map or drag live waypoint pin to set GPS coordinates</span>
+          <span>Click anywhere on map or drag pin to place shipment coordinates</span>
         </div>
         <div className="flex items-center gap-2.5 text-[10.5px] border-t sm:border-t-0 sm:border-l border-slate-700 pt-1 sm:pt-0 sm:pl-3">
           <span className="flex items-center gap-1 font-semibold text-white">

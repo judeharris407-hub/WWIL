@@ -139,11 +139,12 @@ export function calculateLiveProgress(parcel: any, now: number = Date.now()): nu
   if (isDelivered) {
     return 1;
   }
+  const isAutoEtaEnabled = (parcel.auto_eta_enabled ?? parcel.autoEtaEnabled) === true;
+  if (!isAutoEtaEnabled || (parcel.manual_pin_override ?? parcel.manualPinOverride) === true) {
+    return (parcel.progress_percent || parcel.progressPercent || 0) / 100;
+  }
   if (rawStatus === 'order received' || rawStatus === 'pending') {
     return 0;
-  }
-  if ((parcel.manual_pin_override ?? parcel.manualPinOverride) === true) {
-    return (parcel.progress_percent || parcel.progressPercent || 0) / 100;
   }
   if (rawStatus !== 'in transit' && rawStatus !== 'out for delivery') {
     return (parcel.progress_percent || parcel.progressPercent || 0) / 100;
@@ -227,7 +228,7 @@ export function calculateLivePosition(parcel: any, now: number = Date.now()): La
   const currentLat = Number(rawCurrentLat ?? originLat);
   const currentLng = Number(rawCurrentLng ?? originLng);
 
-  // 2. Status & manual pin override inspection
+  // 2. Status & auto_eta_enabled inspection
   const status = (parcel.status || '').toString().trim().toLowerCase();
   const isDelivered = status === 'delivered' || (status.includes('deliver') && !status.includes('out'));
 
@@ -239,10 +240,17 @@ export function calculateLivePosition(parcel: any, now: number = Date.now()): La
     return { lat: currentLat, lng: currentLng };
   }
 
-  // Priority 2: If admin manually adjusted the pin -> return stored manual coordinates without ETA interpolation
+  // Priority 2: Strict Auto-ETA gate — never interpolate unless auto_eta_enabled === true
+  const isAutoEtaEnabled = (parcel.auto_eta_enabled ?? parcel.autoEtaEnabled) === true;
   const isManualOverride = (parcel.manual_pin_override ?? parcel.manualPinOverride) === true;
-  if (isManualOverride && hasExplicitCurrent) {
-    return { lat: Number(rawExplicitCurrentLat), lng: Number(rawExplicitCurrentLng) };
+  if (!isAutoEtaEnabled || isManualOverride) {
+    if (hasExplicitCurrent) {
+      return { lat: Number(rawExplicitCurrentLat), lng: Number(rawExplicitCurrentLng) };
+    }
+    if (hasOrigin) {
+      return { lat: originLat, lng: originLng };
+    }
+    return { lat: currentLat, lng: currentLng };
   }
 
   // Priority 3: If Order Received or Pending -> stay at origin

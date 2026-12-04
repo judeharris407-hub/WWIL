@@ -86,6 +86,7 @@ export default function LiveMap({ shipment }: LiveMapProps) {
     shipment.currentLocation.lat,
     shipment.currentLocation.lng,
     shipment.manual_pin_override,
+    shipment.auto_eta_enabled,
   ]);
 
   const [routeData, setRouteData] = useState<RouteLegs>({

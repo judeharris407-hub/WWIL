@@ -63,6 +63,7 @@ export interface Shipment {
     lng: number;
   };
   manual_pin_override?: boolean;
+  auto_eta_enabled?: boolean;
   status: 'Order Received' | 'In Transit' | 'On Hold / Customs' | 'Out for Delivery' | 'Delivered';
   statusStep: 1 | 2 | 3 | 4 | 5; // 1: Order Received, 2: In Transit, 3: On Hold/Customs, 4: Out for Delivery, 5: Delivered
   eta: string;
@@ -237,6 +238,7 @@ export function updateShipmentLocation(
       lng,
     },
     manual_pin_override: true,
+    auto_eta_enabled: false,
     routeCoordinates: [
       [target.origin.lat, target.origin.lng],
       [lat, lng],
@@ -250,8 +252,8 @@ export function updateShipmentLocation(
   return updated;
 }
 
-// Clear manual pin override to re-enable automatic ETA interpolation
-export function resetShipmentAutoEta(id: string): Shipment | null {
+// Toggle Auto-ETA interpolation mode in local storage
+export function setShipmentAutoEta(id: string, enabled: boolean): Shipment | null {
   const current = getStoredShipments();
   if (!current[id]) return null;
 
@@ -264,20 +266,28 @@ export function resetShipmentAutoEta(id: string): Shipment | null {
       minute: '2-digit',
     }),
     location: target.currentLocation.name,
-    title: 'Auto-ETA Telemetry Resumed',
-    detail: 'Manual pin override cleared; reverted to automatic ETA geodesic interpolation.',
+    title: enabled ? 'Auto-ETA Telemetry Enabled' : 'Manual Pin Control Enabled',
+    detail: enabled
+      ? 'Automatic ETA geodesic interpolation turned ON.'
+      : 'Automatic ETA interpolation turned OFF; pin locked under manual control.',
     completed: true,
   };
 
   const updated: Shipment = {
     ...target,
-    manual_pin_override: false,
+    auto_eta_enabled: enabled,
+    manual_pin_override: !enabled,
     checkpoints: [...target.checkpoints, newCheckpoint],
     lastUpdated: 'Just now',
   };
 
   upsertShipment(updated);
   return updated;
+}
+
+// Clear manual pin override to re-enable automatic ETA interpolation
+export function resetShipmentAutoEta(id: string): Shipment | null {
+  return setShipmentAutoEta(id, true);
 }
 
 // Append custom checkpoint
@@ -511,6 +521,7 @@ export function transformBackendParcelToShipment(parcel: any): Shipment {
       lng: currentLng,
     },
     manual_pin_override: Boolean(parcel.manual_pin_override ?? parcel.manualPinOverride),
+    auto_eta_enabled: (parcel.auto_eta_enabled ?? parcel.autoEtaEnabled) === true,
     status,
     statusStep,
     eta: parcel.estimated_delivery || parcel.estimatedDelivery || parcel.eta || 'Pending Schedule',

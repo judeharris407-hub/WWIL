@@ -94,6 +94,7 @@ router.get('/:trackingNumber', async (req, res) => {
         current_lat: parcel.current_lat !== null && parcel.current_lat !== undefined ? parseFloat(parcel.current_lat) : null,
         current_lng: parcel.current_lng !== null && parcel.current_lng !== undefined ? parseFloat(parcel.current_lng) : null,
         manual_pin_override: Boolean(parcel.manual_pin_override),
+        auto_eta_enabled: parcel.auto_eta_enabled === true,
         transport_mode: parcel.transport_mode,
         status: parcel.status,
         estimated_delivery: parcel.estimated_delivery,

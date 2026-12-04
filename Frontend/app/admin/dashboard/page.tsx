@@ -37,7 +37,7 @@ import {
   updateShipmentStatus, 
   updateShipmentMode, 
   updateShipmentLocation, 
-  resetShipmentAutoEta,
+  setShipmentAutoEta,
   deleteShipment, 
   resetShipmentsToDefault,
   transformBackendParcelToShipment
@@ -81,6 +81,8 @@ export default function AdminDashboardPage() {
   const [mapPickerTarget, setMapPickerTarget] = useState<'origin' | 'destination' | null>(null);
   const [activeShipmentId, setActiveShipmentId] = useState<string | null>(null);
   const [isCreatingShipment, setIsCreatingShipment] = useState(false);
+  const [isSavingPin, setIsSavingPin] = useState(false);
+  const [togglingAutoEtaId, setTogglingAutoEtaId] = useState<string | null>(null);
 
   // Location Adjuster Form State
   const [editLat, setEditLat] = useState<number>(50.0);
@@ -271,50 +273,67 @@ export default function AdminDashboardPage() {
     setLocationModalOpen(true);
   };
 
-  // Save Location & Add Checkpoint (PATCH /api/parcels/:id/location)
+  // Save Pin Position (PATCH /api/parcels/:id with auto_eta_enabled: false)
   const handleSaveLocation = async () => {
-    if (!activeShipmentId) return;
+    if (!activeShipmentId || isSavingPin) return;
 
     const targetShipment = shipments[activeShipmentId];
     const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment?.dbId || activeShipmentId;
+    const resolvedLocationName =
+      checkpointLocation.trim() || `Waypoint (${editLat.toFixed(2)}°, ${editLng.toFixed(2)}°)`;
 
+    setIsSavingPin(true);
     try {
-      await fetch(`${apiUrl}/parcels/${dbIdentifier}/location`, {
+      const response = await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminUser?.token || ''}`,
         },
         body: JSON.stringify({
-          current_lat: editLat,
-          current_lng: editLng,
-          location_name: checkpointLocation || `Waypoint (${editLat.toFixed(2)}°, ${editLng.toFixed(2)}°)`,
-          notes: checkpointDetail || 'Location telemetry recorded by TransGlobe logistics controller.',
+          current_lat: Number(editLat),
+          current_lng: Number(editLng),
+          current_location_name: resolvedLocationName,
+          auto_eta_enabled: false,
           manual_pin_override: true,
+          notes: checkpointDetail || 'Manual pin position saved via dispatch console.',
         }),
       });
-    } catch (err) {
-      console.warn('API location patch fallback:', err);
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || `Server returned status ${response.status}`);
+      }
+
+      if (data.parcel) {
+        const updatedShipment = transformBackendParcelToShipment(data.parcel);
+        setShipments((prev) => ({ ...prev, [updatedShipment.id]: updatedShipment }));
+      }
+
+      updateShipmentLocation(
+        activeShipmentId,
+        Number(editLat),
+        Number(editLng),
+        resolvedLocationName,
+        checkpointTitle || 'Manual Pin Position Saved',
+        checkpointDetail || 'Manual pin position saved via dispatch console.'
+      );
+
+      setLocationModalOpen(false);
+      showToast(`Pin position saved for ${activeShipmentId} (Auto-ETA OFF).`);
+      await loadShipments();
+    } catch (err: any) {
+      console.error('Save Pin Position error:', err);
+      showToast(`Failed to save pin: ${err.message || 'Check server connection or session.'}`);
+    } finally {
+      setIsSavingPin(false);
     }
-
-    updateShipmentLocation(
-      activeShipmentId,
-      editLat,
-      editLng,
-      checkpointLocation || `Waypoint (${editLat.toFixed(2)}°, ${editLng.toFixed(2)}°)`,
-      checkpointTitle || 'Terminal Waypoint Checkpoint',
-      checkpointDetail || 'Location telemetry recorded by TransGlobe logistics controller.'
-    );
-
-    setLocationModalOpen(false);
-    showToast(`Manual Pin Locked for ${activeShipmentId} & logged new checkpoint!`);
-    loadShipments();
   };
 
-  // Reset Manual Pin back to Origin Coordinates (locked at origin)
+  // Reset Manual Pin back to Origin Coordinates (auto_eta_enabled: false)
   const handleResetToOrigin = async () => {
-    if (!activeShipmentId) return;
+    if (!activeShipmentId || isSavingPin) return;
 
     const targetShipment = shipments[activeShipmentId];
     if (!targetShipment) return;
@@ -328,9 +347,10 @@ export default function AdminDashboardPage() {
     setEditLat(originLat);
     setEditLng(originLng);
     setCheckpointLocation(originName);
+    setIsSavingPin(true);
 
     try {
-      await fetch(`${apiUrl}/parcels/${dbIdentifier}/location`, {
+      const response = await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -339,57 +359,88 @@ export default function AdminDashboardPage() {
         body: JSON.stringify({
           current_lat: originLat,
           current_lng: originLng,
-          location_name: originName,
-          notes: `Pin reset to origin terminal (${originName}) by dispatch controller.`,
+          current_location_name: originName,
+          auto_eta_enabled: false,
           manual_pin_override: true,
+          notes: `Pin reset to origin terminal (${originName}) by dispatch controller.`,
         }),
       });
-    } catch (err) {
-      console.warn('API reset to origin fallback:', err);
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || `Server returned status ${response.status}`);
+      }
+
+      if (data.parcel) {
+        const updatedShipment = transformBackendParcelToShipment(data.parcel);
+        setShipments((prev) => ({ ...prev, [updatedShipment.id]: updatedShipment }));
+      }
+
+      updateShipmentLocation(
+        activeShipmentId,
+        originLat,
+        originLng,
+        originName,
+        'Pin Reset to Origin',
+        `Coordinates reset to origin terminal (${originName}).`
+      );
+
+      setLocationModalOpen(false);
+      showToast(`Pin for ${activeShipmentId} reset to Origin (${originName}) with Auto-ETA OFF.`);
+      await loadShipments();
+    } catch (err: any) {
+      console.error('Reset to Origin error:', err);
+      showToast(`Reset failed: ${err.message || 'Check server connection.'}`);
+    } finally {
+      setIsSavingPin(false);
     }
-
-    updateShipmentLocation(
-      activeShipmentId,
-      originLat,
-      originLng,
-      originName,
-      'Pin Reset to Origin',
-      `Coordinates reset to origin terminal (${originName}).`
-    );
-
-    setLocationModalOpen(false);
-    showToast(`Pin for ${activeShipmentId} reset to Origin (${originName}) and locked.`);
-    loadShipments();
   };
 
-  // Reset Manual Pin Override back to Auto-ETA Interpolation
-  const handleResetToAutoEta = async () => {
-    if (!activeShipmentId) return;
+  // Toggle Auto-ETA Movement ON / OFF (PATCH /api/parcels/:id)
+  const handleToggleAutoEta = async (shipmentId: string, enableAutoEta: boolean) => {
+    const targetShipment = shipments[shipmentId];
+    if (!targetShipment) return;
 
-    const targetShipment = shipments[activeShipmentId];
     const apiUrl = getApiBaseUrl();
-    const dbIdentifier = targetShipment?.dbId || activeShipmentId;
+    const dbIdentifier = targetShipment.dbId || shipmentId;
+    setTogglingAutoEtaId(shipmentId);
 
     try {
-      await fetch(`${apiUrl}/parcels/${dbIdentifier}/location`, {
+      const response = await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${adminUser?.token || ''}`,
         },
         body: JSON.stringify({
-          manual_pin_override: false,
-          notes: 'Manual pin override cleared; reverted to automatic ETA interpolation.',
+          auto_eta_enabled: enableAutoEta,
+          manual_pin_override: !enableAutoEta,
         }),
       });
-    } catch (err) {
-      console.warn('API reset Auto-ETA fallback:', err);
-    }
 
-    resetShipmentAutoEta(activeShipmentId);
-    setLocationModalOpen(false);
-    showToast(`Consignment ${activeShipmentId} reset to Auto-ETA tracking!`);
-    loadShipments();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || `Server returned status ${response.status}`);
+      }
+
+      if (data.parcel) {
+        const updatedShipment = transformBackendParcelToShipment(data.parcel);
+        setShipments((prev) => ({ ...prev, [updatedShipment.id]: updatedShipment }));
+      }
+
+      setShipmentAutoEta(shipmentId, enableAutoEta);
+      showToast(
+        enableAutoEta
+          ? `Auto-ETA Movement turned ON for ${shipmentId}.`
+          : `Auto-ETA Movement turned OFF for ${shipmentId} (Manual Pin Control).`
+      );
+      await loadShipments();
+    } catch (err: any) {
+      console.error('Toggle Auto-ETA error:', err);
+      showToast(`Could not update Auto-ETA: ${err.message || 'Check server connection.'}`);
+    } finally {
+      setTogglingAutoEtaId(null);
+    }
   };
 
   // Create Shipment Handler
@@ -494,6 +545,7 @@ export default function AdminDashboardPage() {
         carrier_name: newShipment.carrier,
         vessel_or_flight: newShipment.conveyance,
         weight_kg: newShipment.weight,
+        auto_eta_enabled: false,
       };
 
       const backendRes = await fetch(`${apiUrl}/parcels`, {
@@ -854,24 +906,40 @@ export default function AdminDashboardPage() {
 
                       {/* Current Location & GPS */}
                       <td className="px-6 py-4">
-                        <div className="space-y-1">
+                        <div className="space-y-1.5">
                           <span className="font-medium text-slate-700 block truncate max-w-[180px]">
                             {s.currentLocation.name}
                           </span>
                           <span className="text-[10px] font-mono text-[#2563EB] block">
                             {s.currentLocation.lat.toFixed(2)}°, {s.currentLocation.lng.toFixed(2)}°
                           </span>
-                          {s.manual_pin_override ? (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                              <MapPin className="w-2.5 h-2.5" />
-                              Manual Pin Locked
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-[#2563EB] border border-blue-200/70">
-                              <Navigation className="w-2.5 h-2.5" />
-                              Auto-ETA Active
-                            </span>
-                          )}
+                          <button
+                            type="button"
+                            disabled={togglingAutoEtaId === s.id}
+                            onClick={() => handleToggleAutoEta(s.id, !s.auto_eta_enabled)}
+                            title={
+                              s.auto_eta_enabled
+                                ? 'Auto-ETA is ON. Click to switch to Manual Pin Control.'
+                                : 'Manual Pin Control active (Auto-ETA OFF). Click to turn Auto-ETA ON.'
+                            }
+                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-bold border transition-colors disabled:opacity-50 ${
+                              s.auto_eta_enabled
+                                ? 'bg-blue-50 text-[#2563EB] border-blue-200 hover:bg-blue-100'
+                                : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                            }`}
+                          >
+                            {s.auto_eta_enabled ? (
+                              <>
+                                <Navigation className="w-2.5 h-2.5" />
+                                <span>Auto-ETA: ON</span>
+                              </>
+                            ) : (
+                              <>
+                                <MapPin className="w-2.5 h-2.5" />
+                                <span>Auto-ETA: OFF</span>
+                              </>
+                            )}
+                          </button>
                         </div>
                       </td>
 
@@ -948,15 +1016,15 @@ export default function AdminDashboardPage() {
                   <span className="text-xs uppercase font-bold text-[#2563EB] tracking-wider">
                     Interactive Telemetry Calibrator
                   </span>
-                  {shipments[activeShipmentId]?.manual_pin_override ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40">
-                      <MapPin className="w-2.5 h-2.5" />
-                      Manual Pin Locked
-                    </span>
-                  ) : (
+                  {shipments[activeShipmentId]?.auto_eta_enabled ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-400/40">
                       <Navigation className="w-2.5 h-2.5" />
-                      Auto-ETA Active
+                      Auto-ETA Movement: ON
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                      <MapPin className="w-2.5 h-2.5" />
+                      Manual Pin Control (Auto-ETA: OFF)
                     </span>
                   )}
                 </div>
@@ -969,6 +1037,54 @@ export default function AdminDashboardPage() {
                 className="w-8 h-8 rounded-lg bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center shrink-0"
               >
                 <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Auto-ETA Movement ON/OFF Switch Bar */}
+            <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-bold text-slate-900 block">
+                  Auto-ETA Movement
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  {shipments[activeShipmentId]?.auto_eta_enabled
+                    ? 'Enabled: Pin moves along route based on departure and ETA timestamps.'
+                    : 'Disabled (Default): Pin stays strictly at your saved manual coordinates.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(shipments[activeShipmentId]?.auto_eta_enabled)}
+                disabled={togglingAutoEtaId === activeShipmentId || isSavingPin}
+                onClick={() =>
+                  handleToggleAutoEta(
+                    activeShipmentId,
+                    !shipments[activeShipmentId]?.auto_eta_enabled
+                  )
+                }
+                className={`inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full text-xs font-bold border transition-colors disabled:opacity-50 ${
+                  shipments[activeShipmentId]?.auto_eta_enabled
+                    ? 'bg-[#2563EB] text-white border-[#1D4ED8]'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                <span
+                  className={`w-8 h-4 rounded-full p-0.5 transition-colors flex items-center ${
+                    shipments[activeShipmentId]?.auto_eta_enabled
+                      ? 'bg-white/25 justify-end'
+                      : 'bg-slate-300 justify-start'
+                  }`}
+                >
+                  <span className="w-3 h-3 rounded-full bg-white shadow-sm block" />
+                </span>
+                <span>
+                  {togglingAutoEtaId === activeShipmentId
+                    ? 'Updating...'
+                    : shipments[activeShipmentId]?.auto_eta_enabled
+                    ? 'Auto-ETA: ON'
+                    : 'Auto-ETA: OFF'}
+                </span>
               </button>
             </div>
 
@@ -1060,48 +1176,38 @@ export default function AdminDashboardPage() {
             </div>
 
             <div className="p-5 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleResetToOrigin}
-                  title="Reset pin back to origin terminal coordinates and lock"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors"
-                >
-                  <MapPin className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Reset to Origin</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleResetToAutoEta}
-                  disabled={!shipments[activeShipmentId]?.manual_pin_override}
-                  title={
-                    shipments[activeShipmentId]?.manual_pin_override
-                      ? 'Clear manual pin override and resume automatic ETA movement'
-                      : 'Auto-ETA interpolation is already active'
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>Resume Auto-ETA</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={isSavingPin}
+                onClick={handleResetToOrigin}
+                title="Reset pin back to origin terminal coordinates with Auto-ETA OFF"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-slate-600" />
+                <span>Reset to Origin</span>
+              </button>
 
               <div className="flex items-center gap-3 ml-auto">
                 <button
                   type="button"
+                  disabled={isSavingPin}
                   onClick={() => setLocationModalOpen(false)}
-                  className="px-4 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-medium transition-colors"
+                  className="px-4 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-medium transition-colors disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
+                  disabled={isSavingPin}
                   onClick={handleSaveLocation}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition-colors shadow-md"
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition-colors shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  <Save className="w-4 h-4" />
-                  <span>Confirm &amp; Lock Pin</span>
+                  {isSavingPin ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  <span>{isSavingPin ? 'Saving Pin...' : 'Save Pin Position'}</span>
                 </button>
               </div>
             </div>

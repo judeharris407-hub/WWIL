@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS parcels (
     current_lat NUMERIC(10, 6),
     current_lng NUMERIC(10, 6),
     manual_pin_override BOOLEAN DEFAULT FALSE,
+    auto_eta_enabled BOOLEAN DEFAULT FALSE,
     transport_mode VARCHAR(50) NOT NULL, -- e.g., 'Air Freight', 'Ocean Freight', 'Ground Logistics'
     status VARCHAR(50) NOT NULL DEFAULT 'Order Received', -- e.g., 'Order Received', 'In Transit', 'On Hold', 'Out for Delivery', 'Delivered'
     estimated_delivery VARCHAR(255),
