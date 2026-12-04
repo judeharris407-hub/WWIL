@@ -237,7 +237,11 @@ export function updateShipmentLocation(
       lng,
     },
     manual_pin_override: true,
-    routeCoordinates: [...target.routeCoordinates, [lat, lng]],
+    routeCoordinates: [
+      [target.origin.lat, target.origin.lng],
+      [lat, lng],
+      [target.destination.lat, target.destination.lng],
+    ],
     checkpoints: [...target.checkpoints, newCheckpoint],
     lastUpdated: 'Just now',
   };

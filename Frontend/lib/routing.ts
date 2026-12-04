@@ -378,8 +378,26 @@ function distSq(c1: [number, number], c2: [number, number]): number {
 }
 
 /**
+ * Calculates the squared distance from point P to line segment A-B.
+ */
+function distToSegmentSq(
+  p: [number, number],
+  a: [number, number],
+  b: [number, number]
+): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return distSq(p, a);
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq));
+  return distSq(p, [a[0] + t * dx, a[1] + t * dy]);
+}
+
+/**
  * Splits a full coordinate route into a Completed Leg and a Remaining Leg
  * based on the current position or shipment status.
+ * Uses segment projection so backward or off-route pin placement always preserves
+ * both the completed (origin -> current) and remaining (current -> destination) legs.
  */
 export function splitRouteAtCurrentPosition(
   routeCoords: [number, number][],
@@ -408,28 +426,26 @@ export function splitRouteAtCurrentPosition(
     };
   }
 
-  // Find the index on the route closest to the current position
-  let closestIndex = 0;
-  let minDist = Infinity;
+  // Find the route segment [i, i + 1] closest to currentPos (allows backward & arbitrary pin movement)
+  let bestSegmentIndex = 0;
+  let minSegDist = Infinity;
 
-  for (let i = 0; i < routeCoords.length; i++) {
-    const d = distSq(routeCoords[i], currentPos);
-    if (d < minDist) {
-      minDist = d;
-      closestIndex = i;
+  for (let i = 0; i < routeCoords.length - 1; i++) {
+    const d = distToSegmentSq(currentPos, routeCoords[i], routeCoords[i + 1]);
+    if (d < minSegDist) {
+      minSegDist = d;
+      bestSegmentIndex = i;
     }
   }
 
-  // Ensure completed leg has at least 2 points (origin to current)
-  // and remaining leg has at least 2 points (current to destination)
-  const completedLeg = routeCoords.slice(0, closestIndex + 1);
-  if (completedLeg.length === 1 && routeCoords.length > 1) {
-    completedLeg.push(currentPos);
-  } else if (completedLeg.length > 0) {
-    completedLeg[completedLeg.length - 1] = currentPos;
-  }
-
-  const remainingLeg = [currentPos, ...routeCoords.slice(closestIndex + 1)];
+  const completedLeg: [number, number][] = [
+    ...routeCoords.slice(0, bestSegmentIndex + 1),
+    currentPos,
+  ];
+  const remainingLeg: [number, number][] = [
+    currentPos,
+    ...routeCoords.slice(bestSegmentIndex + 1),
+  ];
 
   return {
     completedLeg: unwrapLongitudes(completedLeg),

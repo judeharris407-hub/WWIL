@@ -46,6 +46,7 @@ import { getAdminSession, logoutAdmin, AdminUser } from '@/lib/auth';
 import PlaceAutocomplete, { PlaceResult } from '@/components/admin/PlaceAutocomplete';
 import { MapPickedLocation } from '@/components/admin/MapPickerModal';
 import { calculateModeAwareRoute } from '@/lib/routing';
+import { calculateLivePosition } from '@/utils/routeInterpolation';
 import { getApiBaseUrl } from '@/lib/api';
 
 // Dynamically import AdminLocationMap and MapPickerModal with SSR disabled for Leaflet
@@ -260,12 +261,13 @@ export default function AdminDashboardPage() {
 
   // Open Location Adjuster Modal
   const openLocationAdjuster = (shipment: Shipment) => {
+    const livePos = calculateLivePosition(shipment);
     setActiveShipmentId(shipment.id);
-    setEditLat(shipment.currentLocation.lat);
-    setEditLng(shipment.currentLocation.lng);
+    setEditLat(livePos.lat);
+    setEditLng(livePos.lng);
     setCheckpointLocation(shipment.currentLocation.name);
     setCheckpointTitle(`GPS Telemetry Update`);
-    setCheckpointDetail(`Waypoint verified at coordinates (${shipment.currentLocation.lat.toFixed(2)}°, ${shipment.currentLocation.lng.toFixed(2)}°).`);
+    setCheckpointDetail(`Waypoint verified at coordinates (${livePos.lat.toFixed(2)}°, ${livePos.lng.toFixed(2)}°).`);
     setLocationModalOpen(true);
   };
 
@@ -307,6 +309,56 @@ export default function AdminDashboardPage() {
 
     setLocationModalOpen(false);
     showToast(`Manual Pin Locked for ${activeShipmentId} & logged new checkpoint!`);
+    loadShipments();
+  };
+
+  // Reset Manual Pin back to Origin Coordinates (locked at origin)
+  const handleResetToOrigin = async () => {
+    if (!activeShipmentId) return;
+
+    const targetShipment = shipments[activeShipmentId];
+    if (!targetShipment) return;
+
+    const originLat = targetShipment.origin.lat;
+    const originLng = targetShipment.origin.lng;
+    const originName = targetShipment.origin.name;
+    const apiUrl = getApiBaseUrl();
+    const dbIdentifier = targetShipment.dbId || activeShipmentId;
+
+    setEditLat(originLat);
+    setEditLng(originLng);
+    setCheckpointLocation(originName);
+
+    try {
+      await fetch(`${apiUrl}/parcels/${dbIdentifier}/location`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminUser?.token || ''}`,
+        },
+        body: JSON.stringify({
+          current_lat: originLat,
+          current_lng: originLng,
+          location_name: originName,
+          notes: `Pin reset to origin terminal (${originName}) by dispatch controller.`,
+          manual_pin_override: true,
+        }),
+      });
+    } catch (err) {
+      console.warn('API reset to origin fallback:', err);
+    }
+
+    updateShipmentLocation(
+      activeShipmentId,
+      originLat,
+      originLng,
+      originName,
+      'Pin Reset to Origin',
+      `Coordinates reset to origin terminal (${originName}).`
+    );
+
+    setLocationModalOpen(false);
+    showToast(`Pin for ${activeShipmentId} reset to Origin (${originName}) and locked.`);
     loadShipments();
   };
 
@@ -1008,20 +1060,32 @@ export default function AdminDashboardPage() {
             </div>
 
             <div className="p-5 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={handleResetToAutoEta}
-                disabled={!shipments[activeShipmentId]?.manual_pin_override}
-                title={
-                  shipments[activeShipmentId]?.manual_pin_override
-                    ? 'Clear manual pin override and resume automatic ETA movement'
-                    : 'Auto-ETA interpolation is already active'
-                }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Reset to Auto-ETA</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleResetToOrigin}
+                  title="Reset pin back to origin terminal coordinates and lock"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Reset to Origin</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetToAutoEta}
+                  disabled={!shipments[activeShipmentId]?.manual_pin_override}
+                  title={
+                    shipments[activeShipmentId]?.manual_pin_override
+                      ? 'Clear manual pin override and resume automatic ETA movement'
+                      : 'Auto-ETA interpolation is already active'
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Resume Auto-ETA</span>
+                </button>
+              </div>
 
               <div className="flex items-center gap-3 ml-auto">
                 <button

@@ -135,11 +135,18 @@ export function calculateLiveProgress(parcel: any, now: number = Date.now()): nu
   if (!parcel) return 0;
 
   const rawStatus = (parcel.status || '').toString().trim().toLowerCase();
-  if (rawStatus === 'delivered' || rawStatus.includes('deliver')) {
+  const isDelivered = rawStatus === 'delivered' || (rawStatus.includes('deliver') && !rawStatus.includes('out'));
+  if (isDelivered) {
     return 1;
   }
-  if (rawStatus === 'order received') {
+  if (rawStatus === 'order received' || rawStatus === 'pending') {
     return 0;
+  }
+  if ((parcel.manual_pin_override ?? parcel.manualPinOverride) === true) {
+    return (parcel.progress_percent || parcel.progressPercent || 0) / 100;
+  }
+  if (rawStatus !== 'in transit' && rawStatus !== 'out for delivery') {
+    return (parcel.progress_percent || parcel.progressPercent || 0) / 100;
   }
 
   const departureVal =
@@ -169,9 +176,10 @@ export function calculateLiveProgress(parcel: any, now: number = Date.now()): nu
 /**
  * Core Geodesic Position Interpolator:
  * 1. If 'Delivered', returns destination coordinates.
- * 2. If 'On Hold' / 'Customs Hold', returns frozen stored current coordinates.
- * 3. Computes progress t between departure and eta, performing great-circle slerp.
- * 4. Gracefully falls back to stored coordinates if timestamps or coordinates are missing.
+ * 2. If manual_pin_override is true, returns stored manual coordinates regardless of time.
+ * 3. If 'Order Received' or 'Pending', returns origin coordinates.
+ * 4. If paused/held ('On Hold', 'Customs Hold', 'Exception', etc.), freezes at stored coordinates.
+ * 5. Only interpolates along ETA when status is 'In Transit' or 'Out for Delivery' and manual_pin_override is false.
  */
 export function calculateLivePosition(parcel: any, now: number = Date.now()): LatLng {
   if (!parcel) {
@@ -237,16 +245,18 @@ export function calculateLivePosition(parcel: any, now: number = Date.now()): La
     return { lat: Number(rawExplicitCurrentLat), lng: Number(rawExplicitCurrentLng) };
   }
 
-  // Priority 3: If On Hold / Customs Hold -> freeze movement at stored coordinates
-  if (status === 'on hold' || status === 'customs hold' || status.includes('hold')) {
-    return { lat: currentLat, lng: currentLng };
-  }
-
-  // If Order Received -> stay at origin
-  if (status === 'order received') {
+  // Priority 3: If Order Received or Pending -> stay at origin
+  if (status === 'order received' || status === 'pending') {
     if (hasOrigin) {
       return { lat: originLat, lng: originLng };
     }
+    return { lat: currentLat, lng: currentLng };
+  }
+
+  // Priority 4: Only interpolate when status is strictly 'In Transit' or 'Out for Delivery'
+  // Paused states ('On Hold', 'Customs Hold', 'On Hold / Customs', 'Exception', etc.) stay frozen at stored coordinates
+  const isActiveTransit = status === 'in transit' || status === 'out for delivery';
+  if (!isActiveTransit) {
     return { lat: currentLat, lng: currentLng };
   }
 

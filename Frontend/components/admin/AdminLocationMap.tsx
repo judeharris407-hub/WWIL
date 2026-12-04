@@ -45,25 +45,26 @@ export default function AdminLocationMap({
 }: AdminLocationMapProps) {
   const markerRef = useRef<L.Marker>(null);
 
-  // Compute clean unwrapped route and split dynamically at current pin position
+  // Compute clean unwrapped route directly from origin -> current pin -> destination
+  // so dragging the pin forward or backward never gets clamped or pulls stale forward legs.
   const { completedSegment, remainingSegment } = useMemo(() => {
-    let baseRoute: [number, number][] = [];
+    if (originCoords && destCoords) {
+      return {
+        completedSegment: unwrapLongitudes([originCoords, [lat, lng]]),
+        remainingSegment: unwrapLongitudes([[lat, lng], destCoords]),
+      };
+    }
 
     if (routeCoords && routeCoords.length > 1) {
-      baseRoute = unwrapLongitudes(routeCoords);
-    } else if (originCoords && destCoords) {
-      baseRoute = unwrapLongitudes([originCoords, [lat, lng], destCoords]);
+      const baseRoute = unwrapLongitudes(routeCoords);
+      const split = splitRouteAtCurrentPosition(baseRoute, [lat, lng]);
+      return {
+        completedSegment: split.completedLeg,
+        remainingSegment: split.remainingLeg,
+      };
     }
 
-    if (baseRoute.length < 2) {
-      return { completedSegment: [], remainingSegment: [] };
-    }
-
-    const split = splitRouteAtCurrentPosition(baseRoute, [lat, lng]);
-    return {
-      completedSegment: split.completedLeg,
-      remainingSegment: split.remainingLeg,
-    };
+    return { completedSegment: [], remainingSegment: [] };
   }, [routeCoords, originCoords, destCoords, lat, lng]);
 
   // Custom draggable marker icon
