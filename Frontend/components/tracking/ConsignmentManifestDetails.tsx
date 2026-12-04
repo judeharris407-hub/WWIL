@@ -3,19 +3,12 @@
 import React from 'react';
 import {
   Building2,
-  Calendar,
-  CreditCard,
   Download,
   FileText,
   Mail,
   MapPin,
-  Package,
   Phone,
-  Plane,
   RefreshCw,
-  Scale,
-  Ship,
-  Truck,
   User,
 } from 'lucide-react';
 import { Shipment } from '@/lib/trackingData';
@@ -27,13 +20,13 @@ interface ConsignmentManifestDetailsProps {
   isGeneratingPdf?: boolean;
 }
 
-function displayValue(val: string | number | null | undefined): string {
-  if (val === null || val === undefined) return '—';
+function hasValue(val: string | number | null | undefined): boolean {
+  if (val === null || val === undefined) return false;
   const str = String(val).trim();
-  return str.length > 0 ? str : '—';
+  return str.length > 0 && str !== '—';
 }
 
-function formatDateTime(raw?: string, fallback?: string): string {
+function formatDateTime(raw?: string, fallback?: string): string | null {
   if (raw) {
     const parsed = new Date(raw);
     if (!isNaN(parsed.getTime())) {
@@ -46,7 +39,7 @@ function formatDateTime(raw?: string, fallback?: string): string {
       });
     }
   }
-  return displayValue(fallback);
+  return hasValue(fallback) ? String(fallback).trim() : null;
 }
 
 function getStatusBadgeClasses(status: Shipment['status']): string {
@@ -64,49 +57,23 @@ function getStatusBadgeClasses(status: Shipment['status']): string {
   }
 }
 
-function ModeIcon({ type }: { type: Shipment['type'] }) {
-  if (type === 'Ocean') return <Ship className="w-3.5 h-3.5 text-[#2563EB]" />;
-  if (type === 'Ground') return <Truck className="w-3.5 h-3.5 text-[#2563EB]" />;
-  return <Plane className="w-3.5 h-3.5 text-[#2563EB]" />;
-}
-
 export default function ConsignmentManifestDetails({
   shipment,
   onDownloadPdf,
   isGeneratingPdf = false,
 }: ConsignmentManifestDetailsProps) {
-  const departureDisplay = formatDateTime(shipment.departure_at, shipment.departedAt);
-  const etaDisplay = shipment.eta_at
-    ? `${displayValue(shipment.eta)} (${formatDateTime(shipment.eta_at)})`
-    : displayValue(shipment.eta);
+  const departureDisplay = formatDateTime(shipment.departure_at, shipment.departedAt) || 'Scheduled';
+  const shipperAddress = shipment.senderAddress || shipment.origin.name;
+  const receiverAddress = shipment.receiverAddress || shipment.destination.name;
 
-  const volumetricDetails = [
-    shipment.dimensions ? `Dims: ${shipment.dimensions}` : null,
-    shipment.volumeCbm ? `Vol: ${shipment.volumeCbm}` : null,
-    shipment.volumetricWeight ? `Vol. Wt: ${shipment.volumetricWeight}` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-
-  const packageRows =
-    shipment.packages && shipment.packages.length > 0
-      ? shipment.packages
-      : [
-          {
-            id: 1,
-            description: shipment.description || `${shipment.type} Freight Consignment`,
-            packageType: shipment.pieces !== '—' ? shipment.pieces : 'Standard Cargo',
-            quantity: shipment.quantity ?? (shipment.pieces !== '—' ? shipment.pieces : '1'),
-            dimensions: shipment.dimensions || shipment.volumeCbm || '—',
-            weight: shipment.weight || '—',
-          },
-        ];
+  const hasCargoNote = hasValue(shipment.description) || hasValue(shipment.remarks);
+  const hasPackages = Array.isArray(shipment.packages) && shipment.packages.length > 0;
 
   return (
     <div className="space-y-6">
-      {/* 1. CONSIGNMENT OVERVIEW & PRIMARY SUMMARY */}
-      <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-6 mb-6 border-b border-slate-100 gap-4">
+      {/* 1. CONSIGNMENT OVERVIEW & LOGISTICS ROUTING */}
+      <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-5 mb-5 border-b border-slate-100 gap-4">
           <div className="flex items-start gap-4">
             <div className="p-1 rounded-xl bg-[#0F172A] shadow-md shrink-0">
               <TransGlobeEmblem className="w-11 h-11" />
@@ -127,19 +94,23 @@ export default function ConsignmentManifestDetails({
                   {shipment.status}
                 </span>
               </div>
-              <h3 className="font-display font-extrabold text-2xl text-[#0F172A] mt-0.5">
+              <h3 className="font-display font-extrabold text-xl sm:text-2xl text-[#0F172A] mt-0.5">
                 Logistics Routing &amp; Manifest Details
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Tracking ID:{' '}
                 <span className="font-mono font-semibold text-[#0F172A]">{shipment.id}</span>
-                {' · '}
-                Service: <span className="font-semibold text-slate-700">{shipment.serviceLevel}</span>
+                {hasValue(shipment.serviceLevel) && (
+                  <>
+                    {' · '}
+                    <span className="font-medium text-slate-600">{shipment.serviceLevel}</span>
+                  </>
+                )}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
               onClick={onDownloadPdf}
@@ -156,12 +127,12 @@ export default function ConsignmentManifestDetails({
           </div>
         </div>
 
-        {/* Quick-Glance Route & Payload Tiles */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 sm:p-5 bg-slate-50 rounded-xl border border-slate-200">
+        {/* Executive Route, Schedule & Payload Summary */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 p-4 sm:p-5 bg-slate-50/80 rounded-xl border border-slate-200/80">
           <div>
             <span className="text-[11px] font-medium text-slate-500 block">Origin Terminal</span>
-            <strong className="text-sm font-bold text-[#0F172A] block truncate">
-              {displayValue(shipment.origin.name)}
+            <strong className="text-sm font-bold text-[#0F172A] block truncate mt-0.5">
+              {shipment.origin.name}
             </strong>
             <span className="text-[11px] text-slate-400 truncate block">
               {shipment.origin.portCode} &bull; {shipment.origin.country}
@@ -170,8 +141,8 @@ export default function ConsignmentManifestDetails({
 
           <div>
             <span className="text-[11px] font-medium text-slate-500 block">Destination Port</span>
-            <strong className="text-sm font-bold text-[#0F172A] block truncate">
-              {displayValue(shipment.destination.name)}
+            <strong className="text-sm font-bold text-[#0F172A] block truncate mt-0.5">
+              {shipment.destination.name}
             </strong>
             <span className="text-[11px] text-slate-400 truncate block">
               {shipment.destination.portCode} &bull; {shipment.destination.country}
@@ -179,34 +150,71 @@ export default function ConsignmentManifestDetails({
           </div>
 
           <div>
-            <span className="text-[11px] font-medium text-slate-500 block">Estimated Arrival</span>
-            <strong className="text-sm font-bold text-[#2563EB] font-mono block truncate">
-              {displayValue(shipment.eta)}
+            <span className="text-[11px] font-medium text-slate-500 block">Departure Date</span>
+            <strong className="text-sm font-bold text-[#0F172A] font-mono block truncate mt-0.5">
+              {departureDisplay}
             </strong>
             <span className="text-[11px] text-slate-400 truncate block">
-              {displayValue(shipment.transportMode || shipment.type)}
+              {shipment.transportMode || `${shipment.type} Freight`}
             </span>
           </div>
 
           <div>
-            <span className="text-[11px] font-medium text-slate-500 block">Cargo Payload</span>
-            <strong className="text-sm font-bold text-[#0F172A] font-mono block truncate">
-              {displayValue(shipment.weight)}
+            <span className="text-[11px] font-medium text-slate-500 block">
+              Estimated Arrival (ETA)
+            </span>
+            <strong className="text-sm font-bold text-[#2563EB] font-mono block truncate mt-0.5">
+              {hasValue(shipment.eta) ? shipment.eta : 'Pending Schedule'}
             </strong>
-            <span className="text-[11px] text-slate-400 font-mono truncate block">
-              {displayValue(shipment.pieces)}
+            <span className="text-[11px] text-slate-400 truncate block">
+              {shipment.carrier}
             </span>
           </div>
+
+          <div>
+            <span className="text-[11px] font-medium text-slate-500 block">
+              Cargo Payload (Weight)
+            </span>
+            <strong className="text-sm font-bold text-[#0F172A] font-mono block truncate mt-0.5">
+              {hasValue(shipment.weight) ? shipment.weight : 'Standard'}
+            </strong>
+            {hasValue(shipment.pieces) && (
+              <span className="text-[11px] text-slate-400 font-mono truncate block">
+                {shipment.pieces}
+              </span>
+            )}
+          </div>
         </div>
+
+        {/* Concise Cargo / Service Note (only rendered when description or remarks exist) */}
+        {hasCargoNote && (
+          <div className="mt-4 px-4 py-3.5 rounded-xl bg-blue-50/50 border border-blue-100 flex items-start gap-3">
+            <FileText className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+            <div className="text-xs text-slate-700 space-y-1 leading-relaxed">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#2563EB] block">
+                Cargo / Service Note
+              </span>
+              {hasValue(shipment.description) && (
+                <p className="text-slate-700">{shipment.description}</p>
+              )}
+              {hasValue(shipment.remarks) && (
+                <p className="text-slate-500">
+                  <strong className="text-slate-700 font-semibold">Remarks:</strong>{' '}
+                  {shipment.remarks}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 2. SHIPPER & RECEIVER INFORMATION CARDS */}
+      {/* 2. SHIPPER & RECEIVER INFORMATION CARDS (2-Column Balanced Grid, No Empty Placeholders) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Shipper Card */}
-        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+        {/* Shipper Information */}
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
           <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-[#0F172A] text-white flex items-center justify-center shrink-0">
                 <User className="w-4 h-4" />
               </div>
               <div>
@@ -224,53 +232,57 @@ export default function ConsignmentManifestDetails({
           </div>
 
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <dt className="text-slate-400 font-medium mb-0.5">Contact Name</dt>
-              <dd className="font-semibold text-[#0F172A] text-sm">
-                {displayValue(shipment.senderName)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
-                <Building2 className="w-3 h-3 text-slate-400" />
-                <span>Company</span>
-              </dt>
-              <dd className="font-semibold text-slate-700">
-                {displayValue(shipment.senderCompany)}
-              </dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
-                <MapPin className="w-3 h-3 text-[#2563EB]" />
-                <span>Address / Location</span>
-              </dt>
-              <dd className="font-medium text-slate-700">
-                {displayValue(shipment.senderAddress || shipment.origin.name)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
-                <Phone className="w-3 h-3 text-slate-400" />
-                <span>Phone</span>
-              </dt>
-              <dd className="font-mono text-slate-700">
-                {displayValue(shipment.senderPhone)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
-                <Mail className="w-3 h-3 text-slate-400" />
-                <span>Email</span>
-              </dt>
-              <dd className="text-slate-700 break-all">
-                {displayValue(shipment.senderEmail)}
-              </dd>
-            </div>
+            {hasValue(shipment.senderName) && (
+              <div>
+                <dt className="text-slate-400 font-medium mb-0.5">Contact Name</dt>
+                <dd className="font-semibold text-[#0F172A] text-sm">{shipment.senderName}</dd>
+              </div>
+            )}
+
+            {hasValue(shipment.senderCompany) && (
+              <div>
+                <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
+                  <Building2 className="w-3 h-3 text-slate-400" />
+                  <span>Company</span>
+                </dt>
+                <dd className="font-semibold text-slate-700">{shipment.senderCompany}</dd>
+              </div>
+            )}
+
+            {hasValue(shipperAddress) && (
+              <div className="sm:col-span-2">
+                <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
+                  <MapPin className="w-3 h-3 text-[#2563EB]" />
+                  <span>Address / Location</span>
+                </dt>
+                <dd className="font-medium text-slate-700">{shipperAddress}</dd>
+              </div>
+            )}
+
+            {hasValue(shipment.senderPhone) && (
+              <div>
+                <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
+                  <Phone className="w-3 h-3 text-slate-400" />
+                  <span>Phone</span>
+                </dt>
+                <dd className="font-mono text-slate-700">{shipment.senderPhone}</dd>
+              </div>
+            )}
+
+            {hasValue(shipment.senderEmail) && (
+              <div>
+                <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
+                  <Mail className="w-3 h-3 text-slate-400" />
+                  <span>Email</span>
+                </dt>
+                <dd className="text-slate-700 break-all">{shipment.senderEmail}</dd>
+              </div>
+            )}
           </dl>
         </div>
 
-        {/* Receiver Card */}
-        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+        {/* Receiver Information */}
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
           <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-100">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-[#2563EB] text-white flex items-center justify-center shrink-0">
@@ -291,273 +303,120 @@ export default function ConsignmentManifestDetails({
           </div>
 
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <dt className="text-slate-400 font-medium mb-0.5">Contact Name</dt>
-              <dd className="font-semibold text-[#0F172A] text-sm">
-                {displayValue(shipment.receiverName)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
-                <Building2 className="w-3 h-3 text-slate-400" />
-                <span>Company</span>
-              </dt>
-              <dd className="font-semibold text-slate-700">
-                {displayValue(shipment.receiverCompany)}
-              </dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
-                <MapPin className="w-3 h-3 text-[#2563EB]" />
-                <span>Address / Location</span>
-              </dt>
-              <dd className="font-medium text-slate-700">
-                {displayValue(shipment.receiverAddress || shipment.destination.name)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
-                <Phone className="w-3 h-3 text-slate-400" />
-                <span>Phone</span>
-              </dt>
-              <dd className="font-mono text-slate-700">
-                {displayValue(shipment.recipientPhone)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
-                <Mail className="w-3 h-3 text-slate-400" />
-                <span>Email</span>
-              </dt>
-              <dd className="text-slate-700 break-all">
-                {displayValue(shipment.recipientEmail)}
-              </dd>
-            </div>
+            {hasValue(shipment.receiverName) && (
+              <div>
+                <dt className="text-slate-400 font-medium mb-0.5">Contact Name</dt>
+                <dd className="font-semibold text-[#0F172A] text-sm">{shipment.receiverName}</dd>
+              </div>
+            )}
+
+            {hasValue(shipment.receiverCompany) && (
+              <div>
+                <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
+                  <Building2 className="w-3 h-3 text-slate-400" />
+                  <span>Company</span>
+                </dt>
+                <dd className="font-semibold text-slate-700">{shipment.receiverCompany}</dd>
+              </div>
+            )}
+
+            {hasValue(receiverAddress) && (
+              <div className="sm:col-span-2">
+                <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
+                  <MapPin className="w-3 h-3 text-[#2563EB]" />
+                  <span>Address / Location</span>
+                </dt>
+                <dd className="font-medium text-slate-700">{receiverAddress}</dd>
+              </div>
+            )}
+
+            {hasValue(shipment.recipientPhone) && (
+              <div>
+                <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
+                  <Phone className="w-3 h-3 text-slate-400" />
+                  <span>Phone</span>
+                </dt>
+                <dd className="font-mono text-slate-700">{shipment.recipientPhone}</dd>
+              </div>
+            )}
+
+            {hasValue(shipment.recipientEmail) && (
+              <div>
+                <dt className="text-slate-400 font-medium mb-0.5 flex items-center gap-1">
+                  <Mail className="w-3 h-3 text-slate-400" />
+                  <span>Email</span>
+                </dt>
+                <dd className="text-slate-700 break-all">{shipment.recipientEmail}</dd>
+              </div>
+            )}
           </dl>
         </div>
       </div>
 
-      {/* 3. SHIPMENT & ROUTING SPECIFICATIONS */}
-      <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 mb-6 border-b border-slate-100 gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#2563EB] border border-blue-100 flex items-center justify-center shrink-0">
-              <FileText className="w-4 h-4" />
-            </div>
+      {/* 3. ITEMIZED PACKAGE BREAKDOWN (Only rendered when itemized packages exist) */}
+      {hasPackages && shipment.packages && (
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 mb-4 border-b border-slate-100 gap-2">
             <div>
               <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400 block">
-                Technical Manifest Record
+                Itemized Waybill Schedule
               </span>
               <h4 className="font-display font-bold text-lg text-[#0F172A]">
-                Shipment &amp; Routing Specifications
+                Package &amp; Cargo Breakdown
               </h4>
             </div>
-          </div>
-
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg">
-            <ModeIcon type={shipment.type} />
-            <span>{shipment.transportMode || `${shipment.type} Freight`}</span>
-          </div>
-        </div>
-
-        <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500">Tracking ID</dt>
-            <dd className="mt-1 font-mono font-bold text-sm text-[#0F172A]">{shipment.id}</dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500">Shipment Mode</dt>
-            <dd className="mt-1 font-semibold text-sm text-[#0F172A] flex items-center gap-1.5">
-              <ModeIcon type={shipment.type} />
-              <span>{shipment.type}</span>
-              {shipment.transportMode && shipment.transportMode !== shipment.type && (
-                <span className="text-xs font-normal text-slate-500">
-                  ({shipment.transportMode})
-                </span>
-              )}
-            </dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500">Current Status</dt>
-            <dd className="mt-1">
-              <span
-                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${getStatusBadgeClasses(
-                  shipment.status
-                )}`}
-              >
-                {shipment.status}
-              </span>
-            </dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500">Carrier / Reference No.</dt>
-            <dd className="mt-1 font-semibold text-xs text-[#0F172A]">
-              {displayValue(shipment.carrier)}
-            </dd>
-            <dd className="mt-0.5 font-mono text-[11px] text-slate-500 truncate">
-              {shipment.referenceNo
-                ? `Ref: ${shipment.referenceNo}`
-                : displayValue(shipment.conveyance)}
-            </dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500">Origin</dt>
-            <dd className="mt-1 font-semibold text-xs text-[#0F172A]">
-              {displayValue(shipment.origin.name)}
-            </dd>
-            <dd className="mt-0.5 text-[11px] text-slate-400">
-              {shipment.origin.portCode} · {shipment.origin.country}
-            </dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500">Destination</dt>
-            <dd className="mt-1 font-semibold text-xs text-[#0F172A]">
-              {displayValue(shipment.destination.name)}
-            </dd>
-            <dd className="mt-0.5 text-[11px] text-slate-400">
-              {shipment.destination.portCode} · {shipment.destination.country}
-            </dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
-              <Calendar className="w-3 h-3 text-slate-400" />
-              <span>Pickup / Departure Date &amp; Time</span>
-            </dt>
-            <dd className="mt-1 font-mono font-semibold text-xs text-[#0F172A]">
-              {departureDisplay}
-            </dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
-              <Calendar className="w-3 h-3 text-[#2563EB]" />
-              <span>Expected Delivery / ETA</span>
-            </dt>
-            <dd className="mt-1 font-mono font-semibold text-xs text-[#2563EB]">{etaDisplay}</dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
-              <Package className="w-3 h-3 text-slate-400" />
-              <span>Quantity / Pieces</span>
-            </dt>
-            <dd className="mt-1 font-mono font-semibold text-xs text-[#0F172A]">
-              {displayValue(shipment.quantity ?? shipment.pieces)}
-            </dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
-              <Scale className="w-3 h-3 text-slate-400" />
-              <span>Weight / Volumetric Info</span>
-            </dt>
-            <dd className="mt-1 font-mono font-semibold text-xs text-[#0F172A]">
-              {displayValue(shipment.weight)}
-            </dd>
-            <dd className="mt-0.5 font-mono text-[11px] text-slate-500">
-              {volumetricDetails || 'Dimensions: —'}
-            </dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
-              <CreditCard className="w-3 h-3 text-slate-400" />
-              <span>Payment Mode</span>
-            </dt>
-            <dd className="mt-1 font-semibold text-xs text-[#0F172A]">
-              {displayValue(shipment.paymentMode)}
-            </dd>
-          </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500">Conveyance / Vessel / Flight</dt>
-            <dd className="mt-1 font-mono font-semibold text-xs text-[#0F172A]">
-              {displayValue(shipment.conveyance)}
-            </dd>
-          </div>
-
-          <div className="sm:col-span-2 p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500">Cargo / Product Description</dt>
-            <dd className="mt-1 text-xs text-slate-700 leading-relaxed">
-              {displayValue(shipment.description)}
-            </dd>
-          </div>
-
-          <div className="sm:col-span-2 p-3.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
-            <dt className="text-[11px] font-medium text-slate-500">Remarks / Comments</dt>
-            <dd className="mt-1 text-xs text-slate-700 leading-relaxed">
-              {displayValue(shipment.remarks)}
-            </dd>
-          </div>
-        </dl>
-      </div>
-
-      {/* 4. PACKAGE / CARGO BREAKDOWN TABLE */}
-      <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 mb-4 border-b border-slate-100 gap-2">
-          <div>
-            <span className="text-[11px] uppercase font-bold tracking-wider text-slate-400 block">
-              Itemized Waybill Schedule
+            <span className="text-xs font-mono text-slate-500">
+              {shipment.packages.length} {shipment.packages.length === 1 ? 'Item' : 'Items'}
             </span>
-            <h4 className="font-display font-bold text-lg text-[#0F172A]">
-              Package &amp; Cargo Breakdown
-            </h4>
           </div>
-          <span className="text-xs font-mono text-slate-500">
-            {packageRows.length} {packageRows.length === 1 ? 'Line Item' : 'Line Items'}
-          </span>
-        </div>
 
-        <div className="overflow-x-auto rounded-xl border border-slate-200">
-          <table className="w-full text-left border-collapse min-w-[600px]">
-            <thead>
-              <tr className="bg-[#0F172A] text-white text-[11px] uppercase tracking-wider">
-                <th className="py-3 px-4 font-semibold">#</th>
-                <th className="py-3 px-4 font-semibold">Cargo / Product Description</th>
-                <th className="py-3 px-4 font-semibold">Packaging Type</th>
-                <th className="py-3 px-4 font-semibold text-right">Quantity</th>
-                <th className="py-3 px-4 font-semibold text-right">Dimensions / Vol.</th>
-                <th className="py-3 px-4 font-semibold text-right">Weight</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 text-xs">
-              {packageRows.map((item, idx) => (
-                <tr key={item.id ?? idx} className="hover:bg-slate-50/80 transition-colors">
-                  <td className="py-3.5 px-4 font-mono text-slate-500 font-semibold">
-                    {String(idx + 1).padStart(2, '0')}
-                  </td>
-                  <td className="py-3.5 px-4 text-[#0F172A] font-medium">
-                    {displayValue(item.description)}
-                    {item.reference && (
-                      <span className="block font-mono text-[11px] text-slate-400 mt-0.5">
-                        Ref: {item.reference}
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-4 text-slate-600">
-                    {displayValue(item.packageType)}
-                  </td>
-                  <td className="py-3.5 px-4 text-right font-mono font-semibold text-[#0F172A]">
-                    {displayValue(item.quantity)}
-                  </td>
-                  <td className="py-3.5 px-4 text-right font-mono text-slate-600">
-                    {displayValue(item.dimensions || item.volume)}
-                  </td>
-                  <td className="py-3.5 px-4 text-right font-mono font-bold text-[#0F172A]">
-                    {displayValue(item.weight)}
-                  </td>
+          <div className="overflow-x-auto rounded-xl border border-slate-200/80">
+            <table className="w-full text-left border-collapse min-w-[540px]">
+              <thead>
+                <tr className="bg-[#0F172A] text-white text-[11px] uppercase tracking-wider">
+                  <th className="py-3 px-4 font-semibold">#</th>
+                  <th className="py-3 px-4 font-semibold">Description</th>
+                  <th className="py-3 px-4 font-semibold">Packaging</th>
+                  <th className="py-3 px-4 font-semibold text-right">Quantity</th>
+                  <th className="py-3 px-4 font-semibold text-right">Dimensions / Vol.</th>
+                  <th className="py-3 px-4 font-semibold text-right">Weight</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-200 text-xs">
+                {shipment.packages.map((item, idx) => (
+                  <tr key={item.id ?? idx} className="hover:bg-slate-50/80 transition-colors">
+                    <td className="py-3 px-4 font-mono text-slate-500 font-semibold">
+                      {String(idx + 1).padStart(2, '0')}
+                    </td>
+                    <td className="py-3 px-4 text-[#0F172A] font-medium">
+                      {hasValue(item.description) ? item.description : 'Cargo Item'}
+                      {hasValue(item.reference) && (
+                        <span className="block font-mono text-[11px] text-slate-400 mt-0.5">
+                          Ref: {item.reference}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-slate-600">
+                      {hasValue(item.packageType) ? item.packageType : 'Standard'}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono font-semibold text-[#0F172A]">
+                      {hasValue(item.quantity) ? item.quantity : '1'}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono text-slate-600">
+                      {hasValue(item.dimensions || item.volume)
+                        ? item.dimensions || item.volume
+                        : 'Standard'}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono font-bold text-[#0F172A]">
+                      {hasValue(item.weight) ? item.weight : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

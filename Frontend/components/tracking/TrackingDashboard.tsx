@@ -318,7 +318,7 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
         
         {/* =================================================================== */}
         {/* 1. UPGRADED TRACKING CARD WITH DYNAMIC TRANSPORTATION BACKGROUND   */}
@@ -496,8 +496,8 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
         {shipment && (
           <>
             {/* 2. HORIZONTAL MILESTONE PROGRESSION BAR */}
-            <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 mb-8 border-b border-slate-100 gap-2">
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-5 mb-6 border-b border-slate-100 gap-2">
                 <div>
                   <span className="text-xs uppercase font-bold text-slate-400 tracking-wider">
                     Consignment Pipeline Progression
@@ -576,7 +576,7 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
             />
 
             {/* 4. INTERACTIVE REACT-LEAFLET MAP */}
-            <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200 space-y-4">
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 gap-2">
                 <div>
                   <span className="text-xs uppercase font-bold text-slate-400 tracking-wider">
@@ -604,7 +604,7 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
             </div>
 
             {/* 5. SHIPMENT HISTORY TIMELINE */}
-            <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-sm border border-slate-200">
+            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
               <div className="pb-4 mb-6 border-b border-slate-100 flex items-center justify-between">
                 <div>
                   <span className="text-xs uppercase font-bold text-slate-400 tracking-wider">
