@@ -30,6 +30,11 @@ router.get('/:trackingNumber', async (req, res) => {
   const normalizedTracking = trackingNumber.trim().toUpperCase();
 
   try {
+    if (typeof pool.ensureSchemaReady === 'function') {
+      await pool.ensureSchemaReady();
+    }
+    res.set('Cache-Control', 'no-store');
+
     // 1. Query the 'parcels' table by tracking_number (case-insensitive and whitespace-safe)
     const parcelSql = `
       SELECT *

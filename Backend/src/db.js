@@ -4,6 +4,8 @@ const db = require('../config/db');
 module.exports = {
   pool: db,
   query: (text, params) => db.query(text, params),
+  ensureSchemaReady: () =>
+    typeof db.ensureSchemaReady === 'function' ? db.ensureSchemaReady() : Promise.resolve(),
   checkConnection: async () => {
     try {
       const res = await db.query('SELECT NOW() AS current_time, current_database() AS db_name');

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Tooltip, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { Layers, Plane, Ship, Truck } from 'lucide-react';
@@ -281,6 +281,13 @@ export default function LiveMap({ shipment }: LiveMapProps) {
   const originCoords: [number, number] = [shipment.origin.lat, shipment.origin.lng];
   const destCoords: [number, number] = [shipment.destination.lat, shipment.destination.lng];
   const currentCoords: [number, number] = liveCoords;
+  const vehicleMarkerRef = useRef<L.Marker>(null);
+
+  useEffect(() => {
+    if (vehicleMarkerRef.current) {
+      vehicleMarkerRef.current.setLatLng(currentCoords);
+    }
+  }, [currentCoords[0], currentCoords[1]]);
 
   const currentTile = TILE_PROVIDERS[selectedProvider];
 
@@ -391,7 +398,7 @@ export default function LiveMap({ shipment }: LiveMapProps) {
         </Marker>
 
         {/* Current Live Location Marker (Dynamic Vehicle / Vessel) */}
-        <Marker position={currentCoords} icon={currentIcon}>
+        <Marker ref={vehicleMarkerRef} position={currentCoords} icon={currentIcon}>
           <Tooltip direction="top" offset={[0, -22]} opacity={1}>
             <div className="text-[11px] font-semibold text-slate-800">
               <span className="text-[#2563EB] font-bold">Live Position:</span> {shipment.currentLocation.name}

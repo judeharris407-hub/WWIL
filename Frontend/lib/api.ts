@@ -85,6 +85,7 @@ export async function fetchParcelFromDb(trackingNumber: string): Promise<Databas
   try {
     const res = await fetch(`${API_BASE_URL}/tracking/${encodeURIComponent(trackingNumber)}`, {
       method: 'GET',
+      cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(6000),
     });

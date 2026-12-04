@@ -38,16 +38,12 @@ pool.on('error', (err) => {
   console.error('❌ [Database] Unexpected idle client error:', err.message);
 });
 
-// Perform startup connectivity check and ensure schema support
-pool.query('SELECT NOW() AS current_time, current_database() AS db_name')
-  .then(async (res) => {
-    const { current_time, db_name } = res.rows[0];
-    console.log(`✅ [Database] Connected to Neon PostgreSQL database: "${db_name}"`);
-    console.log(`   Database Server Time: ${current_time}`);
+let schemaReadyPromise = null;
 
-    // Ensure interpolation timestamp, manual override, and auto_eta_enabled columns exist
-    try {
-      await pool.query(`
+async function ensureSchemaReady() {
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = pool
+      .query(`
         ALTER TABLE parcels 
         ADD COLUMN IF NOT EXISTS departure_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
         ALTER TABLE parcels 
@@ -56,10 +52,22 @@ pool.query('SELECT NOW() AS current_time, current_database() AS db_name')
         ADD COLUMN IF NOT EXISTS manual_pin_override BOOLEAN DEFAULT FALSE;
         ALTER TABLE parcels
         ADD COLUMN IF NOT EXISTS auto_eta_enabled BOOLEAN DEFAULT FALSE;
-      `);
-    } catch (migErr) {
-      console.warn('⚠️ [Database] Schema check notice:', migErr.message);
-    }
+      `)
+      .catch((migErr) => {
+        schemaReadyPromise = null;
+        console.warn('⚠️ [Database] Schema check notice:', migErr.message);
+      });
+  }
+  return schemaReadyPromise;
+}
+
+// Perform startup connectivity check and ensure schema support
+pool.query('SELECT NOW() AS current_time, current_database() AS db_name')
+  .then(async (res) => {
+    const { current_time, db_name } = res.rows[0];
+    console.log(`✅ [Database] Connected to Neon PostgreSQL database: "${db_name}"`);
+    console.log(`   Database Server Time: ${current_time}`);
+    await ensureSchemaReady();
   })
   .catch((err) => {
     console.error('❌ [Database] Initial connection attempt failed:', err.message);
@@ -67,5 +75,7 @@ pool.query('SELECT NOW() AS current_time, current_database() AS db_name')
   });
 
 // Export the pool directly; pg.Pool already provides pool.query(), pool.connect(), etc.
+pool.ensureSchemaReady = ensureSchemaReady;
 module.exports = pool;
 module.exports.pool = pool;
+module.exports.ensureSchemaReady = ensureSchemaReady;

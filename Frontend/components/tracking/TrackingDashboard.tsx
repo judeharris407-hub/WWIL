@@ -69,7 +69,9 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
 
     try {
       // 1. Query the live Express backend endpoint: GET /api/tracking/:trackingNumber
-      const response = await fetch(`${apiUrl}/tracking/${encodeURIComponent(code)}`);
+      const response = await fetch(`${apiUrl}/tracking/${encodeURIComponent(code)}`, {
+        cache: 'no-store',
+      });
       const data = await response.json();
 
       if (response.ok && data.success && data.parcel) {

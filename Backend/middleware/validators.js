@@ -194,13 +194,15 @@ const patchLocationSchema = z.object({
   longitude: longitudeSchema.optional(),
   location_name: z.string().trim().max(255).optional().nullable(),
   locationName: z.string().trim().max(255).optional().nullable(),
+  current_location_name: z.string().trim().max(255).optional().nullable(),
+  currentLocationName: z.string().trim().max(255).optional().nullable(),
   status: z.string().trim().max(64).optional().nullable(),
   notes: z.string().trim().max(1000).optional().nullable(),
   manual_pin_override: z.boolean().optional(),
   manualPinOverride: z.boolean().optional(),
   auto_eta_enabled: z.boolean().optional(),
   autoEtaEnabled: z.boolean().optional(),
-}).refine(
+}).passthrough().refine(
   (data) => {
     const isTogglingMode =
       data.auto_eta_enabled !== undefined ||
@@ -216,10 +218,41 @@ const patchLocationSchema = z.object({
   }
 );
 
+// ------------------------------------------------------------------------------
+// 5. Partial Parcel Update Schema (PUT / PATCH /api/parcels/:id)
+// ------------------------------------------------------------------------------
+const updateParcelSchema = z.object({
+  current_lat: latitudeSchema.optional().nullable(),
+  currentLat: latitudeSchema.optional().nullable(),
+  lat: latitudeSchema.optional().nullable(),
+  latitude: latitudeSchema.optional().nullable(),
+  current_lng: longitudeSchema.optional().nullable(),
+  currentLng: longitudeSchema.optional().nullable(),
+  lng: longitudeSchema.optional().nullable(),
+  longitude: longitudeSchema.optional().nullable(),
+  origin_lat: latitudeSchema.optional().nullable(),
+  originLat: latitudeSchema.optional().nullable(),
+  origin_lng: longitudeSchema.optional().nullable(),
+  originLng: longitudeSchema.optional().nullable(),
+  dest_lat: latitudeSchema.optional().nullable(),
+  destLat: latitudeSchema.optional().nullable(),
+  dest_lng: longitudeSchema.optional().nullable(),
+  destLng: longitudeSchema.optional().nullable(),
+  current_location_name: z.string().trim().max(255).optional().nullable(),
+  currentLocationName: z.string().trim().max(255).optional().nullable(),
+  location_name: z.string().trim().max(255).optional().nullable(),
+  locationName: z.string().trim().max(255).optional().nullable(),
+  manual_pin_override: z.boolean().optional(),
+  manualPinOverride: z.boolean().optional(),
+  auto_eta_enabled: z.boolean().optional(),
+  autoEtaEnabled: z.boolean().optional(),
+}).passthrough();
+
 module.exports = {
   validateBody,
   adminLoginSchema,
   quoteSubmissionSchema,
   createParcelSchema,
   patchLocationSchema,
+  updateParcelSchema,
 };

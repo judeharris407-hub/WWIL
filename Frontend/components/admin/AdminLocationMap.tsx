@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Tooltip, Polyline, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { unwrapLongitudes, splitRouteAtCurrentPosition } from '@/lib/routing';
 
@@ -110,6 +110,15 @@ export default function AdminLocationMap({
   destCoords,
 }: AdminLocationMapProps) {
   const markerRef = useRef<L.Marker>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  // Explicitly sync Leaflet marker position whenever lat/lng React state changes
+  useEffect(() => {
+    if (markerRef.current && Number.isFinite(lat) && Number.isFinite(lng)) {
+      markerRef.current.setLatLng([lat, lng]);
+    }
+  }, [lat, lng]);
 
   // Compute clean unwrapped route directly from origin -> current pin -> destination
   // so dragging or clicking forward/backward always updates both legs accurately
@@ -236,11 +245,11 @@ export default function AdminLocationMap({
         const marker = markerRef.current;
         if (marker != null) {
           const newPos = marker.getLatLng();
-          onChange(Number(newPos.lat.toFixed(6)), Number(newPos.lng.toFixed(6)));
+          onChangeRef.current(Number(newPos.lat.toFixed(6)), Number(newPos.lng.toFixed(6)));
         }
       },
     }),
-    [onChange]
+    []
   );
 
   return (
@@ -271,7 +280,7 @@ export default function AdminLocationMap({
 
         <MapClickEvents
           onMapClick={(clickedLat, clickedLng) => {
-            onChange(clickedLat, clickedLng);
+            onChangeRef.current(clickedLat, clickedLng);
           }}
         />
 
@@ -345,15 +354,12 @@ export default function AdminLocationMap({
           ref={markerRef}
           icon={markerIcon}
         >
-          <Popup>
-            <div className="p-2 text-xs space-y-1">
-              <strong className="text-slate-900 block font-bold">Consignment {shipmentId}</strong>
-              <p className="text-slate-600">Drag this pin or click anywhere on the map to reposition.</p>
-              <div className="text-[11px] font-mono text-[#2563EB] pt-1 font-bold">
-                Lat: {lat.toFixed(4)}°, Lng: {lng.toFixed(4)}°
-              </div>
-            </div>
-          </Popup>
+          <Tooltip direction="top" offset={[0, -22]} opacity={0.95}>
+            <span className="text-[11px] font-mono font-bold text-[#0F172A]">
+              {shipmentId ? `${shipmentId}: ` : ''}
+              {lat.toFixed(4)}°, {lng.toFixed(4)}°
+            </span>
+          </Tooltip>
         </Marker>
       </MapContainer>
 

@@ -152,7 +152,7 @@ export default function AdminDashboardPage() {
   const loadShipments = async () => {
     const apiUrl = getApiBaseUrl();
     try {
-      const res = await fetch(`${apiUrl}/parcels`);
+      const res = await fetch(`${apiUrl}/parcels`, { cache: 'no-store' });
       const data = await res.json();
       if (res.ok && data.success && Array.isArray(data.parcels)) {
         const shipmentMap: Record<string, Shipment> = {};
@@ -189,13 +189,14 @@ export default function AdminDashboardPage() {
     const targetShipment = shipments[id];
     const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment?.dbId || id;
+    const token = (adminUser || getAdminSession())?.token || '';
 
     try {
       await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminUser?.token || ''}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           status: newStatus,
@@ -216,13 +217,14 @@ export default function AdminDashboardPage() {
     const targetShipment = shipments[id];
     const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment?.dbId || id;
+    const token = (adminUser || getAdminSession())?.token || '';
 
     try {
       await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminUser?.token || ''}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           transport_mode: newMode === 'Air' ? 'Air Freight' : newMode === 'Ocean' ? 'Ocean Freight' : 'Ground Logistics',
@@ -243,12 +245,13 @@ export default function AdminDashboardPage() {
       const targetShipment = shipments[id];
       const apiUrl = getApiBaseUrl();
       const dbIdentifier = targetShipment?.dbId || id;
+      const token = (adminUser || getAdminSession())?.token || '';
 
       try {
         await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
           method: 'DELETE',
           headers: {
-            Authorization: `Bearer ${adminUser?.token || ''}`,
+            Authorization: `Bearer ${token}`,
           },
         });
       } catch (err) {
@@ -280,8 +283,16 @@ export default function AdminDashboardPage() {
     const targetShipment = shipments[activeShipmentId];
     const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment?.dbId || activeShipmentId;
+    const token = (adminUser || getAdminSession())?.token || '';
+    const nextLat = Number(editLat);
+    const nextLng = Number(editLng);
+    if (!Number.isFinite(nextLat) || !Number.isFinite(nextLng)) {
+      showToast('Please enter valid numeric latitude and longitude coordinates.');
+      return;
+    }
+
     const resolvedLocationName =
-      checkpointLocation.trim() || `Waypoint (${editLat.toFixed(2)}°, ${editLng.toFixed(2)}°)`;
+      checkpointLocation.trim() || `Waypoint (${nextLat.toFixed(2)}°, ${nextLng.toFixed(2)}°)`;
 
     setIsSavingPin(true);
     try {
@@ -289,11 +300,11 @@ export default function AdminDashboardPage() {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminUser?.token || ''}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          current_lat: Number(editLat),
-          current_lng: Number(editLng),
+          current_lat: nextLat,
+          current_lng: nextLng,
           current_location_name: resolvedLocationName,
           auto_eta_enabled: false,
           manual_pin_override: true,
@@ -343,6 +354,7 @@ export default function AdminDashboardPage() {
     const originName = targetShipment.origin.name;
     const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment.dbId || activeShipmentId;
+    const token = (adminUser || getAdminSession())?.token || '';
 
     setEditLat(originLat);
     setEditLng(originLng);
@@ -354,7 +366,7 @@ export default function AdminDashboardPage() {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminUser?.token || ''}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           current_lat: originLat,
@@ -403,6 +415,7 @@ export default function AdminDashboardPage() {
 
     const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment.dbId || shipmentId;
+    const token = (adminUser || getAdminSession())?.token || '';
     setTogglingAutoEtaId(shipmentId);
 
     try {
@@ -410,7 +423,7 @@ export default function AdminDashboardPage() {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminUser?.token || ''}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           auto_eta_enabled: enableAutoEta,
@@ -1115,9 +1128,14 @@ export default function AdminDashboardPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">Target Latitude (°)</label>
                   <input
                     type="number"
-                    step="0.0001"
+                    step="any"
+                    min={-90}
+                    max={90}
                     value={editLat}
-                    onChange={(e) => setEditLat(parseFloat(e.target.value) || 0)}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val)) setEditLat(val);
+                    }}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-900 focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
@@ -1125,9 +1143,14 @@ export default function AdminDashboardPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">Target Longitude (°)</label>
                   <input
                     type="number"
-                    step="0.0001"
+                    step="any"
+                    min={-180}
+                    max={180}
                     value={editLng}
-                    onChange={(e) => setEditLng(parseFloat(e.target.value) || 0)}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (Number.isFinite(val)) setEditLng(val);
+                    }}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-slate-900 focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>

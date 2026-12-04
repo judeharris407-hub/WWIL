@@ -15,7 +15,7 @@ const express = require('express');
 const pool = require('../config/db');
 const { verifyAdminToken } = require('../middleware/auth');
 const { sendShipmentCreatedEmail, sendStatusUpdateEmail } = require('../services/emailService');
-const { validateBody, createParcelSchema, patchLocationSchema } = require('../middleware/validators');
+const { validateBody, createParcelSchema, patchLocationSchema, updateParcelSchema } = require('../middleware/validators');
 
 /**
  * Look up a parcel by numeric database ID or tracking number
@@ -97,6 +97,11 @@ router.get('/', async (req, res) => {
   const { search, mode, status } = req.query;
 
   try {
+    if (typeof pool.ensureSchemaReady === 'function') {
+      await pool.ensureSchemaReady();
+    }
+    res.set('Cache-Control', 'no-store');
+
     let sql = `
       SELECT 
         p.*,
@@ -294,6 +299,10 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
   const client = await pool.connect();
 
   try {
+    if (typeof pool.ensureSchemaReady === 'function') {
+      await pool.ensureSchemaReady();
+    }
+
     // Check if tracking number already exists
     const checkSql = 'SELECT id FROM parcels WHERE LOWER(tracking_number) = LOWER($1) LIMIT 1';
     const checkRes = await client.query(checkSql, [resolvedTrackingNumber]);
@@ -523,6 +532,10 @@ async function handleUpdateParcel(req, res) {
   const client = await pool.connect();
 
   try {
+    if (typeof pool.ensureSchemaReady === 'function') {
+      await pool.ensureSchemaReady();
+    }
+
     // 1. Fetch current parcel
     const findRes = await findParcelByIdOrTracking(client, id);
 
@@ -615,9 +628,9 @@ async function handleUpdateParcel(req, res) {
     const updateRes = await client.query(updateSql, updateValues);
     const updatedParcel = updateRes.rows[0];
 
-    // 3. If status changed, automatically append to shipment_history
+    // 3. If status changed or coordinates were updated, append to shipment_history
     let auditLogEntry = null;
-    if (statusChanged) {
+    if (statusChanged || hasCurrentCoords) {
       const historySql = `
         INSERT INTO shipment_history (
           parcel_id,
@@ -633,6 +646,10 @@ async function handleUpdateParcel(req, res) {
         RETURNING *
       `;
 
+      const defaultNote = statusChanged
+        ? `Consignment status updated to "${updatedParcel.status}".`
+        : 'Manual pin position saved via dispatch console.';
+
       const historyValues = [
         updatedParcel.id,
         updatedParcel.tracking_number,
@@ -640,7 +657,7 @@ async function handleUpdateParcel(req, res) {
         updatedParcel.current_location_name || updatedParcel.origin_address,
         updatedParcel.current_lat,
         updatedParcel.current_lng,
-        notes || `Consignment status updated to "${updatedParcel.status}".`,
+        notes || defaultNote,
       ];
 
       const historyRes = await client.query(historySql, historyValues);
@@ -674,8 +691,8 @@ async function handleUpdateParcel(req, res) {
   }
 }
 
-router.put('/:id', verifyAdminToken, handleUpdateParcel);
-router.patch('/:id', verifyAdminToken, handleUpdateParcel);
+router.put('/:id', verifyAdminToken, validateBody(updateParcelSchema), handleUpdateParcel);
+router.patch('/:id', verifyAdminToken, validateBody(updateParcelSchema), handleUpdateParcel);
 
 /**
  * PATCH /api/parcels/:id/location
@@ -696,6 +713,8 @@ router.patch('/:id/location', verifyAdminToken, validateBody(patchLocationSchema
     longitude,
     location_name,
     locationName,
+    current_location_name,
+    currentLocationName,
     notes,
     status,
     manual_pin_override,
@@ -706,7 +725,8 @@ router.patch('/:id/location', verifyAdminToken, validateBody(patchLocationSchema
 
   const rawLat = current_lat ?? currentLat ?? lat ?? latitude;
   const rawLng = current_lng ?? currentLng ?? lng ?? longitude;
-  const resolvedLocationInput = location_name ?? locationName ?? null;
+  const resolvedLocationInput =
+    location_name ?? locationName ?? current_location_name ?? currentLocationName ?? null;
   const explicitAutoEta =
     auto_eta_enabled !== undefined ? auto_eta_enabled : autoEtaEnabled;
   const explicitOverride =
@@ -751,6 +771,10 @@ router.patch('/:id/location', verifyAdminToken, validateBody(patchLocationSchema
   const client = await pool.connect();
 
   try {
+    if (typeof pool.ensureSchemaReady === 'function') {
+      await pool.ensureSchemaReady();
+    }
+
     // 1. Fetch existing parcel
     const findRes = await findParcelByIdOrTracking(client, id);
 

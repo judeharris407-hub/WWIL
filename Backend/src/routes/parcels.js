@@ -1,5 +1,5 @@
 const express = require('express');
-const { query } = require('../db');
+const { query, ensureSchemaReady } = require('../db');
 
 const router = express.Router();
 
@@ -373,8 +373,17 @@ router.patch('/:id/location', async (req, res) => {
   const { id } = req.params;
   const {
     current_lat,
+    currentLat,
+    lat,
+    latitude,
     current_lng,
+    currentLng,
+    lng,
+    longitude,
     location_name,
+    locationName,
+    current_location_name,
+    currentLocationName,
     notes,
     status,
     manual_pin_override,
@@ -382,6 +391,18 @@ router.patch('/:id/location', async (req, res) => {
     auto_eta_enabled,
     autoEtaEnabled,
   } = req.body;
+
+  const rawLat = current_lat ?? currentLat ?? lat ?? latitude;
+  const rawLng = current_lng ?? currentLng ?? lng ?? longitude;
+  const resolvedLocation =
+    location_name ?? locationName ?? current_location_name ?? currentLocationName ?? null;
+  const hasCoords =
+    rawLat !== undefined &&
+    rawLat !== null &&
+    !isNaN(Number(rawLat)) &&
+    rawLng !== undefined &&
+    rawLng !== null &&
+    !isNaN(Number(rawLng));
 
   const explicitAutoEta =
     auto_eta_enabled !== undefined ? auto_eta_enabled : autoEtaEnabled;
@@ -400,30 +421,38 @@ router.patch('/:id/location', async (req, res) => {
 
   const isToggling = typeof explicitAutoEta === 'boolean' || typeof explicitOverride === 'boolean';
 
-  if (!isToggling && (current_lat === undefined || current_lng === undefined)) {
+  if (!isToggling && !hasCoords) {
     return res.status(400).json({ success: false, error: 'Latitude and Longitude are required.' });
   }
 
+  const latNum = hasCoords ? Number(rawLat) : null;
+  const lngNum = hasCoords ? Number(rawLng) : null;
+
   try {
+    await ensureSchemaReady();
+    const isNumericId = /^\d+$/.test(String(id).trim());
+    const whereClause = isNumericId ? 'id = $7' : 'UPPER(TRIM(tracking_number)) = UPPER(TRIM($7))';
     const updateSql = `
       UPDATE parcels 
       SET
         current_lat = COALESCE($1, current_lat),
         current_lng = COALESCE($2, current_lng),
         current_location_name = COALESCE($3, current_location_name),
-        manual_pin_override = $4,
-        auto_eta_enabled = $5,
+        status = COALESCE($4, status),
+        manual_pin_override = $5,
+        auto_eta_enabled = $6,
         updated_at = CURRENT_TIMESTAMP
-      WHERE id = $6
+      WHERE ${whereClause}
       RETURNING *
     `;
     const updateResult = await query(updateSql, [
-      current_lat ?? null,
-      current_lng ?? null,
-      location_name ?? null,
+      latNum,
+      lngNum,
+      resolvedLocation,
+      status ?? null,
       resolvedOverride,
       resolvedAutoEta,
-      id,
+      isNumericId ? Number(id) : String(id).trim(),
     ]);
 
     if (updateResult.rows.length === 0) {
@@ -438,12 +467,12 @@ router.patch('/:id/location', async (req, res) => {
       VALUES ($1, $2, $3, $4, $5, $6)
       RETURNING *
     `;
-    const effectiveLat = current_lat ?? parcel.current_lat;
-    const effectiveLng = current_lng ?? parcel.current_lng;
+    const effectiveLat = latNum ?? parcel.current_lat;
+    const effectiveLng = lngNum ?? parcel.current_lng;
     const historyParams = [
       parcel.id,
       status || parcel.status,
-      location_name || parcel.current_location_name || `Waypoint (${Number(effectiveLat).toFixed(4)}°, ${Number(effectiveLng).toFixed(4)}°)`,
+      resolvedLocation || parcel.current_location_name || `Waypoint (${Number(effectiveLat).toFixed(4)}°, ${Number(effectiveLng).toFixed(4)}°)`,
       effectiveLat,
       effectiveLng,
       notes || (resolvedAutoEta
@@ -464,6 +493,108 @@ router.patch('/:id/location', async (req, res) => {
     return res.status(500).json({ success: false, error: 'Failed to update location coordinates.' });
   }
 });
+
+/**
+ * PUT / PATCH /api/parcels/:id
+ * General parcel update handler (including coordinate & Auto-ETA updates)
+ */
+async function handleSrcUpdateParcel(req, res) {
+  const { id } = req.params;
+  const {
+    current_lat,
+    currentLat,
+    lat,
+    latitude,
+    current_lng,
+    currentLng,
+    lng,
+    longitude,
+    location_name,
+    locationName,
+    current_location_name,
+    currentLocationName,
+    status,
+    transport_mode,
+    manual_pin_override,
+    manualPinOverride,
+    auto_eta_enabled,
+    autoEtaEnabled,
+  } = req.body;
+
+  const rawLat = current_lat ?? currentLat ?? lat ?? latitude;
+  const rawLng = current_lng ?? currentLng ?? lng ?? longitude;
+  const hasCoords =
+    rawLat !== undefined &&
+    rawLat !== null &&
+    !isNaN(Number(rawLat)) &&
+    rawLng !== undefined &&
+    rawLng !== null &&
+    !isNaN(Number(rawLng));
+
+  const explicitAutoEta =
+    auto_eta_enabled !== undefined ? auto_eta_enabled : autoEtaEnabled;
+  const explicitOverride =
+    manual_pin_override !== undefined ? manual_pin_override : manualPinOverride;
+
+  let resolvedAutoEta = null;
+  let resolvedOverride = null;
+  if (typeof explicitAutoEta === 'boolean') {
+    resolvedAutoEta = explicitAutoEta;
+    resolvedOverride = !explicitAutoEta;
+  } else if (typeof explicitOverride === 'boolean') {
+    resolvedOverride = explicitOverride;
+    resolvedAutoEta = !explicitOverride;
+  } else if (hasCoords) {
+    resolvedAutoEta = false;
+    resolvedOverride = true;
+  }
+
+  try {
+    await ensureSchemaReady();
+    const isNumericId = /^\d+$/.test(String(id).trim());
+    const whereClause = isNumericId ? 'id = $8' : 'UPPER(TRIM(tracking_number)) = UPPER(TRIM($8))';
+    const updateSql = `
+      UPDATE parcels
+      SET
+        current_lat = COALESCE($1, current_lat),
+        current_lng = COALESCE($2, current_lng),
+        current_location_name = COALESCE($3, current_location_name),
+        status = COALESCE($4, status),
+        transport_mode = COALESCE($5, transport_mode),
+        manual_pin_override = COALESCE($6, manual_pin_override),
+        auto_eta_enabled = COALESCE($7, auto_eta_enabled),
+        updated_at = CURRENT_TIMESTAMP
+      WHERE ${whereClause}
+      RETURNING *
+    `;
+    const result = await query(updateSql, [
+      hasCoords ? Number(rawLat) : null,
+      hasCoords ? Number(rawLng) : null,
+      current_location_name ?? currentLocationName ?? location_name ?? locationName ?? null,
+      status ?? null,
+      transport_mode ?? null,
+      resolvedOverride,
+      resolvedAutoEta,
+      isNumericId ? Number(id) : String(id).trim(),
+    ]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Parcel not found.' });
+    }
+
+    return res.json({
+      success: true,
+      message: `Parcel ${result.rows[0].tracking_number} updated.`,
+      parcel: result.rows[0],
+    });
+  } catch (error) {
+    console.error('[Update Parcel Error]:', error);
+    return res.status(500).json({ success: false, error: 'Failed to update parcel.' });
+  }
+}
+
+router.put('/:id', handleSrcUpdateParcel);
+router.patch('/:id', handleSrcUpdateParcel);
 
 /**
  * DELETE /api/parcels/:id
