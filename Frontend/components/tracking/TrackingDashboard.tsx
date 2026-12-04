@@ -24,7 +24,6 @@ import {
   mockShipments 
 } from '@/lib/trackingData';
 import { getApiBaseUrl } from '@/lib/api';
-import { calculateLivePosition } from '@/utils/routeInterpolation';
 import ConsignmentManifestDetails from '@/components/tracking/ConsignmentManifestDetails';
 import { downloadShipmentManifestPdf } from '@/utils/manifestPdf';
 
@@ -47,44 +46,11 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
   const [searchInput, setSearchInput] = useState(initialTrackingId || '');
   const [currentId, setCurrentId] = useState(initialTrackingId || '');
   const [shipment, setShipment] = useState<Shipment | null>(() => (initialTrackingId ? getShipmentById(initialTrackingId) : null));
-  const [liveCoords, setLiveCoords] = useState<{ lat: number; lng: number } | null>(() =>
-    shipment ? calculateLivePosition(shipment) : null
-  );
   const [copied, setCopied] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Lightweight 15-second client-side interval to update live interpolated telemetry in local state
-  useEffect(() => {
-    if (!shipment) {
-      setLiveCoords(null);
-      return;
-    }
-
-    setLiveCoords(calculateLivePosition(shipment));
-
-    const timer = setInterval(() => {
-      setLiveCoords(calculateLivePosition(shipment));
-    }, 15000);
-
-    return () => clearInterval(timer);
-  }, [
-    shipment?.id,
-    shipment?.status,
-    shipment?.departure_at,
-    shipment?.departedAt,
-    shipment?.eta_at,
-    shipment?.eta,
-    shipment?.origin?.lat,
-    shipment?.origin?.lng,
-    shipment?.destination?.lat,
-    shipment?.destination?.lng,
-    shipment?.currentLocation?.lat,
-    shipment?.currentLocation?.lng,
-    shipment?.manual_pin_override,
-  ]);
 
   // Fetch tracking data from Express API with fallback
   const fetchTrackingData = async (trackingCode: string) => {
@@ -580,7 +546,7 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
               <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 gap-2">
                 <div>
                   <span className="text-xs uppercase font-bold text-slate-400 tracking-wider">
-                    Real-Time Telemetry &amp; Checkpoints
+                    Real-Time Satellite Telemetry
                   </span>
                   <h3 className="font-display font-extrabold text-xl text-slate-900">
                     Interactive Global GPS Map
@@ -590,57 +556,12 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
                   <MapPin className="w-3.5 h-3.5 text-[#2563EB]" />
                   <span>
                     Active Waypoint: <strong>{shipment.currentLocation.name}</strong>
-                    {liveCoords && (
-                      <span className="ml-1.5 font-mono text-[11px] text-slate-400">
-                        ({liveCoords.lat.toFixed(2)}°, {liveCoords.lng.toFixed(2)}°)
-                      </span>
-                    )}
                   </span>
                 </div>
               </div>
 
               {/* Leaflet Dynamic Component */}
               <LiveMap shipment={shipment} />
-            </div>
-
-            {/* 5. SHIPMENT HISTORY TIMELINE */}
-            <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
-              <div className="pb-4 mb-6 border-b border-slate-100 flex items-center justify-between">
-                <div>
-                  <span className="text-xs uppercase font-bold text-slate-400 tracking-wider">
-                    Audited Sensor Event Log
-                  </span>
-                  <h3 className="font-display font-extrabold text-xl text-slate-900">
-                    Chronological Transit Checkpoint Log
-                  </h3>
-                </div>
-                <span className="text-xs text-slate-400">
-                  {shipment.checkpoints.length} Logged Checkpoints
-                </span>
-              </div>
-
-              <div className="relative border-l-2 border-slate-200 ml-4 space-y-8 py-2">
-                {shipment.checkpoints.map((cp, idx) => (
-                  <div key={idx} className="relative pl-6">
-                    <div
-                      className={`absolute -left-[9px] top-1.5 w-4 h-4 rounded-full border-2 border-white ${
-                        idx === 0
-                          ? 'bg-[#2563EB] ring-4 ring-blue-100'
-                          : cp.completed
-                          ? 'bg-emerald-500'
-                          : 'bg-slate-300'
-                      }`}
-                    ></div>
-
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                      <h4 className="font-bold text-slate-900 text-sm">{cp.title}</h4>
-                      <span className="text-slate-400 font-mono text-xs">{cp.time}</span>
-                    </div>
-                    <p className="text-xs text-[#2563EB] font-medium mt-0.5">{cp.location}</p>
-                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">{cp.detail}</p>
-                  </div>
-                ))}
-              </div>
             </div>
           </>
         )}

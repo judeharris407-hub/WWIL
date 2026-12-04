@@ -385,7 +385,6 @@ export default function LiveMap({ shipment }: LiveMapProps) {
               <span className="font-bold text-slate-800 uppercase tracking-wider block text-[10px]">Destination</span>
               <strong className="text-sm text-slate-900 block">{shipment.destination.name}</strong>
               <p className="text-slate-500">{shipment.destination.country}</p>
-              <div className="text-[11px] text-[#2563EB] font-semibold pt-1">ETA: {shipment.eta}</div>
             </div>
           </Popup>
         </Marker>
@@ -411,12 +410,6 @@ export default function LiveMap({ shipment }: LiveMapProps) {
               <strong className="text-sm text-slate-900 block">{shipment.currentLocation.name}</strong>
               <p className="text-slate-600 font-medium text-xs">{shipment.carrier}</p>
               <p className="text-slate-500 font-mono text-[11px]">{shipment.conveyance}</p>
-              <div className="mt-2 pt-1 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                <span className="text-slate-400">Coordinates:</span>
-                <span className="text-slate-700 font-mono font-semibold">
-                  {currentCoords[0].toFixed(4)}°, {currentCoords[1].toFixed(4)}°
-                </span>
-              </div>
             </div>
           </Popup>
         </Marker>

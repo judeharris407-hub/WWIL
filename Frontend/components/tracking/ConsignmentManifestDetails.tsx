@@ -100,6 +100,12 @@ export default function ConsignmentManifestDetails({
               <p className="text-xs text-slate-500 mt-0.5">
                 Tracking ID:{' '}
                 <span className="font-mono font-semibold text-[#0F172A]">{shipment.id}</span>
+                {hasValue(shipment.carrier) && (
+                  <>
+                    {' · '}
+                    <span className="font-medium text-slate-600">{shipment.carrier}</span>
+                  </>
+                )}
                 {hasValue(shipment.serviceLevel) && (
                   <>
                     {' · '}
@@ -127,8 +133,8 @@ export default function ConsignmentManifestDetails({
           </div>
         </div>
 
-        {/* Executive Route, Schedule & Payload Summary */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 p-4 sm:p-5 bg-slate-50/80 rounded-xl border border-slate-200/80">
+        {/* Executive Route, Mode & Payload Summary */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 sm:p-5 bg-slate-50/80 rounded-xl border border-slate-200/80">
           <div>
             <span className="text-[11px] font-medium text-slate-500 block">Origin Terminal</span>
             <strong className="text-sm font-bold text-[#0F172A] block truncate mt-0.5">
@@ -150,24 +156,14 @@ export default function ConsignmentManifestDetails({
           </div>
 
           <div>
-            <span className="text-[11px] font-medium text-slate-500 block">Departure Date</span>
+            <span className="text-[11px] font-medium text-slate-500 block">
+              Departure &amp; Mode
+            </span>
             <strong className="text-sm font-bold text-[#0F172A] font-mono block truncate mt-0.5">
               {departureDisplay}
             </strong>
-            <span className="text-[11px] text-slate-400 truncate block">
+            <span className="text-[11px] text-[#2563EB] font-medium truncate block">
               {shipment.transportMode || `${shipment.type} Freight`}
-            </span>
-          </div>
-
-          <div>
-            <span className="text-[11px] font-medium text-slate-500 block">
-              Estimated Arrival (ETA)
-            </span>
-            <strong className="text-sm font-bold text-[#2563EB] font-mono block truncate mt-0.5">
-              {hasValue(shipment.eta) ? shipment.eta : 'Pending Schedule'}
-            </strong>
-            <span className="text-[11px] text-slate-400 truncate block">
-              {shipment.carrier}
             </span>
           </div>
 
