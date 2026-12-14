@@ -47,8 +47,8 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
   const router = useRouter();
   const searchParams = useSearchParams();
   const resolvedUrlId = (
-    searchParams?.get('tracking') ||
     searchParams?.get('id') ||
+    searchParams?.get('tracking') ||
     initialTrackingId ||
     ''
   )
@@ -158,7 +158,7 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
       const code = searchInput.trim().toUpperCase();
       setSearchInput(code);
       setCurrentId(code);
-      router.replace(`/track-order?tracking=${encodeURIComponent(code)}`, { scroll: false });
+      router.replace(`/track-order?id=${encodeURIComponent(code)}`, { scroll: false });
       fetchTrackingData(code);
     }
   };

@@ -12,7 +12,7 @@ interface TrackOrderPageProps {
 }
 
 export default function TrackOrderPage({ searchParams }: TrackOrderPageProps) {
-  const trackingId = (searchParams?.tracking || searchParams?.id || '').trim();
+  const trackingId = (searchParams?.id || searchParams?.tracking || '').trim();
 
   return (
     <Suspense

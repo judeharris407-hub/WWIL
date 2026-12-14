@@ -232,7 +232,7 @@ function buildShipmentEmailHtml(parcel, checkpoint = {}, mode = 'update') {
   const origin = parcel.origin_address || 'Origin Terminal';
   const destination = parcel.destination_address || 'Destination Port';
   const remarks = checkpoint.notes || `Status updated to ${status}`;
-  const trackUrl = `${FRONTEND_URL}/track-order?tracking=${encodeURIComponent(trackingNumber)}`;
+  const trackUrl = `${FRONTEND_URL}/track-order?id=${encodeURIComponent(trackingNumber)}`;
 
   const isCreated = mode === 'created';
   const headerBadge = isCreated ? 'CONSIGNMENT CREATED' : 'SHIPMENT UPDATE';
