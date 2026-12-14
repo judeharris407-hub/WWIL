@@ -46,6 +46,7 @@ function normalizeOrigin(origin) {
 const envOrigins = [
   ...(process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : []),
   ...(process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(',') : []),
+  ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',') : []),
 ]
   .map(normalizeOrigin)
   .filter(Boolean);
