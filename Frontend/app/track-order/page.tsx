@@ -8,11 +8,11 @@ export const metadata: Metadata = {
 };
 
 interface TrackOrderPageProps {
-  searchParams: { id?: string };
+  searchParams: { id?: string; tracking?: string };
 }
 
 export default function TrackOrderPage({ searchParams }: TrackOrderPageProps) {
-  const trackingId = searchParams?.id || '';
+  const trackingId = searchParams?.id || searchParams?.tracking || '';
 
   return (
     <Suspense

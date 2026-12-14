@@ -3,7 +3,8 @@
  * TransGlobe-Logistics
  * Transactional Email Notification Service (/services/emailService.js)
  * ==============================================================================
- * Dispatches responsive HTML transactional emails via the Resend API.
+ * Dispatches responsive, Gmail/Outlook-compatible HTML transactional emails via
+ * the Resend API.
  */
 
 const { Resend } = require('resend');
@@ -11,12 +12,255 @@ require('dotenv').config();
 
 // Initialize Resend Client safely
 const rawApiKey = (process.env.RESEND_API_KEY || '').trim();
-const isPlaceholderKey = !rawApiKey || rawApiKey === 're_your_api_key_here' || rawApiKey === 're_test_key_here' || rawApiKey.length < 10;
+const isPlaceholderKey =
+  !rawApiKey ||
+  rawApiKey === 're_your_api_key_here' ||
+  rawApiKey === 're_test_key_here' ||
+  rawApiKey.length < 10;
 const resend = isPlaceholderKey ? null : new Resend(rawApiKey);
 
-// Default sender address: Use onboarding@resend.dev for test sandboxes, or custom verified domain
+// Sender, Reply-To, and Frontend Base URL
 const SENDER_EMAIL = process.env.EMAIL_FROM || 'TransGlobe-Logistics <onboarding@resend.dev>';
-const SUPPORT_TEAM_EMAIL = process.env.SUPPORT_ALERT_EMAIL || 'support@transglobe-logistics.com';
+const REPLY_TO_EMAIL = process.env.SUPPORT_ALERT_EMAIL || 'operations@transglobe-logistics.com';
+const SUPPORT_TEAM_EMAIL = REPLY_TO_EMAIL;
+const FRONTEND_URL = (process.env.FRONTEND_URL || 'https://transglobe-logistics.com').replace(/\/+$/, '');
+const SUPPORT_PHONE_LINE = (process.env.SUPPORT_WHATSAPP || process.env.SUPPORT_PHONE || '').trim();
+
+/**
+ * Escape HTML special characters for safe interpolation inside email markup
+ */
+function escapeHtml(value) {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Shared executive HTML email shell (600px centered card, 100% inline CSS)
+ */
+function buildExecutiveEmailShell({
+  documentTitle,
+  headerBadge,
+  greetingName,
+  introHtml,
+  highlightLabel,
+  highlightValue,
+  highlightIsMono = false,
+  detailsTitle,
+  detailRows = [],
+  ctaLabel,
+  ctaUrl,
+  preFooterHtml = '',
+}) {
+  const rowsHtml = detailRows
+    .map((row, idx) => {
+      const isLast = idx === detailRows.length - 1;
+      const borderStyle = isLast ? '' : 'border-bottom: 1px solid #E2E8F0;';
+      const valueStyle = row.isMono
+        ? "font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Courier New', monospace; font-weight: 700; color: #0F172A;"
+        : row.isItalic
+        ? 'font-style: italic; font-weight: 500; color: #334155;'
+        : 'font-weight: 600; color: #0F172A;';
+
+      return `
+        <tr>
+          <td width="38%" valign="top" style="padding: 12px 16px; ${borderStyle} font-size: 13px; line-height: 1.5; font-weight: 600; color: #64748B; background-color: #FFFFFF;">
+            ${escapeHtml(row.label)}
+          </td>
+          <td width="62%" valign="top" style="padding: 12px 16px; ${borderStyle} font-size: 13px; line-height: 1.5; ${valueStyle} background-color: #FFFFFF;">
+            ${row.rawHtml !== undefined ? row.rawHtml : escapeHtml(row.value)}
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const highlightFont = highlightIsMono
+    ? "font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Courier New', monospace;"
+    : '';
+
+  const ctaSectionHtml = ctaUrl
+    ? `
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin: 28px 0 8px 0;">
+        <tr>
+          <td align="center">
+            <a href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: #2563EB; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; padding: 14px 28px; border-radius: 8px; letter-spacing: 0.01em;">
+              ${escapeHtml(ctaLabel || 'Track Your Shipment Live →')}
+            </a>
+          </td>
+        </tr>
+        <tr>
+          <td align="center" style="padding-top: 14px;">
+            <p style="margin: 0 0 4px 0; font-size: 11px; color: #64748B;">
+              If the button above does not work, copy and paste this link into your browser:
+            </p>
+            <p style="margin: 0; font-size: 11px; line-height: 1.5; word-break: break-all;">
+              <a href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer" style="color: #2563EB; text-decoration: underline;">${escapeHtml(ctaUrl)}</a>
+            </p>
+          </td>
+        </tr>
+      </table>
+    `
+    : '';
+
+  const supportLineHtml = SUPPORT_PHONE_LINE
+    ? `24/7 Email Inquiries: <a href="mailto:${escapeHtml(REPLY_TO_EMAIL)}" style="color: #2563EB; text-decoration: none; font-weight: 600;">${escapeHtml(REPLY_TO_EMAIL)}</a> &bull; Support / WhatsApp: ${escapeHtml(SUPPORT_PHONE_LINE)}`
+    : `24/7 Email Inquiries: <a href="mailto:${escapeHtml(REPLY_TO_EMAIL)}" style="color: #2563EB; text-decoration: none; font-weight: 600;">${escapeHtml(REPLY_TO_EMAIL)}</a>`;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <title>${escapeHtml(documentTitle)}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0F172A; -webkit-font-smoothing: antialiased;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#F1F5F9" style="background-color: #F1F5F9; width: 100%; padding: 32px 12px;">
+    <tr>
+      <td align="center" valign="top">
+        <!--[if mso]>
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" align="center">
+        <tr><td>
+        <![endif]-->
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width: 600px; width: 100%; background-color: #FFFFFF; border-radius: 12px; border: 1px solid #E2E8F0; overflow: hidden;">
+          <!-- DARK NAVY BRAND HEADER -->
+          <tr>
+            <td bgcolor="#0F172A" style="background-color: #0F172A; padding: 24px 28px; border-bottom: 3px solid #2563EB;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td valign="middle" align="left">
+                    <div style="font-size: 20px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2;">
+                      <span style="color: #FFFFFF;">TRANSGLOBE</span> <span style="color: #3B82F6;">LOGISTICS</span>
+                    </div>
+                    <div style="font-size: 11px; color: #94A3B8; margin-top: 4px; letter-spacing: 0.03em;">
+                      Global Multimodal Freight &amp; Cargo Telemetry
+                    </div>
+                  </td>
+                  <td valign="middle" align="right" style="padding-left: 12px;">
+                    <span style="display: inline-block; background-color: #1E293B; border: 1px solid #334155; color: #93C5FD; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 6px 12px; border-radius: 9999px; white-space: nowrap;">
+                      ${escapeHtml(headerBadge)}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- MAIN BODY CONTENT -->
+          <tr>
+            <td style="padding: 32px 28px 28px 28px; background-color: #FFFFFF;">
+              <!-- Greeting & Intro -->
+              <p style="margin: 0 0 12px 0; font-size: 15px; line-height: 1.5; font-weight: 600; color: #0F172A;">
+                Hello ${escapeHtml(greetingName || 'Valued Client')},
+              </p>
+              <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 1.6; color: #475569;">
+                ${introHtml}
+              </p>
+
+              <!-- Centered Status / Reference Highlight Card -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin: 0 0 24px 0; background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;">
+                <tr>
+                  <td align="center" style="padding: 20px 16px;">
+                    <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: #64748B; margin-bottom: 10px;">
+                      ${escapeHtml(highlightLabel)}
+                    </div>
+                    <span style="display: inline-block; background-color: #DBEAFE; color: #1D4ED8; ${highlightFont} font-size: 14px; font-weight: 700; padding: 8px 20px; border-radius: 9999px; letter-spacing: 0.02em;">
+                      ${escapeHtml(highlightValue)}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Structured Details Table Card -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border: 1px solid #E2E8F0; border-radius: 10px; overflow: hidden; border-collapse: separate; border-spacing: 0;">
+                <tr>
+                  <td colspan="2" bgcolor="#F8FAFC" style="background-color: #F8FAFC; padding: 11px 16px; border-bottom: 1px solid #E2E8F0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #475569;">
+                    ${escapeHtml(detailsTitle)}
+                  </td>
+                </tr>
+                ${rowsHtml}
+              </table>
+
+              ${preFooterHtml}
+              ${ctaSectionHtml}
+            </td>
+          </tr>
+
+          <!-- BRANDED SUPPORT FOOTER -->
+          <tr>
+            <td bgcolor="#F8FAFC" style="background-color: #F8FAFC; padding: 22px 28px; border-top: 1px solid #E2E8F0; text-align: center;">
+              <p style="margin: 0 0 6px 0; font-size: 12px; font-weight: 700; color: #0F172A;">
+                TransGlobe-Logistics Support Team
+              </p>
+              <p style="margin: 0 0 8px 0; font-size: 12px; line-height: 1.5; color: #475569;">
+                ${supportLineHtml}
+              </p>
+              <p style="margin: 0; font-size: 11px; line-height: 1.5; color: #94A3B8;">
+                &copy; 2026 TransGlobe-Logistics. All rights reserved. Automated transactional notification.
+              </p>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]>
+        </td></tr>
+        </table>
+        <![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+/**
+ * Build executive HTML card email for Shipment Created & Status / Waypoint Updates
+ */
+function buildShipmentEmailHtml(parcel, checkpoint = {}, mode = 'update') {
+  const trackingNumber = parcel.tracking_number || 'N/A';
+  const recipientName = parcel.recipient_name || parcel.receiver_name || 'Valued Client';
+  const status = parcel.status || 'Order Received';
+  const currentLocation =
+    checkpoint.location_name ||
+    parcel.current_location_name ||
+    parcel.origin_address ||
+    'TransGlobe Operations Hub';
+  const origin = parcel.origin_address || 'Origin Terminal';
+  const destination = parcel.destination_address || 'Destination Port';
+  const remarks = checkpoint.notes || `Status updated to ${status}`;
+  const trackUrl = `${FRONTEND_URL}/track-order?tracking=${encodeURIComponent(trackingNumber)}`;
+
+  const isCreated = mode === 'created';
+  const headerBadge = isCreated ? 'CONSIGNMENT CREATED' : 'SHIPMENT UPDATE';
+  const introHtml = isCreated
+    ? `Your consignment has been manifested in the TransGlobe-Logistics network with tracking number <strong style="color: #0F172A;">${escapeHtml(trackingNumber)}</strong>.`
+    : `There is a new status update regarding your shipment with tracking number <strong style="color: #0F172A;">${escapeHtml(trackingNumber)}</strong>.`;
+
+  return buildExecutiveEmailShell({
+    documentTitle: isCreated
+      ? `Consignment Created (${trackingNumber}) | TransGlobe-Logistics`
+      : `Shipment Status Update: ${status} (${trackingNumber}) | TransGlobe-Logistics`,
+    headerBadge,
+    greetingName: recipientName,
+    introHtml,
+    highlightLabel: 'CURRENT PACKAGE STATUS',
+    highlightValue: status,
+    detailsTitle: 'SHIPMENT DETAILS',
+    detailRows: [
+      { label: 'Tracking Number', value: trackingNumber, isMono: true },
+      { label: 'Current Location', value: currentLocation },
+      { label: 'Origin Hub', value: origin },
+      { label: 'Destination', value: destination },
+      { label: 'Checkpoint Note', value: remarks, isItalic: true },
+    ],
+    ctaLabel: 'Track Your Shipment Live →',
+    ctaUrl: trackUrl,
+  });
+}
 
 /**
  * Generate modern HTML email template for Freight Quotation Confirmation
@@ -33,260 +277,66 @@ function buildQuoteConfirmationHtml(quote) {
     phone,
   } = quote;
 
-  return `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TransGlobe-Logistics Quotation Request Confirmation</title>
-  <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-      margin: 0;
-      padding: 0;
-      background-color: #F8FAFC;
-      color: #1E293B;
-    }
-    .container {
-      max-width: 620px;
-      margin: 32px auto;
-      background-color: #FFFFFF;
-      border-radius: 16px;
-      overflow: hidden;
-      border: 1px solid #E2E8F0;
-      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05);
-    }
-    .header {
-      background-color: #0F172A;
-      color: #FFFFFF;
-      padding: 36px 32px;
-      text-align: left;
-      border-bottom: 3px solid #FF6200;
-    }
-    .brand-logo {
-      display: inline-block;
-      background: linear-gradient(135deg, #FF6200, #E05600);
-      color: #FFFFFF;
-      font-weight: 900;
-      font-size: 20px;
-      width: 40px;
-      height: 40px;
-      line-height: 40px;
-      text-align: center;
-      border-radius: 10px;
-      margin-bottom: 16px;
-    }
-    .brand-title {
-      font-size: 22px;
-      font-weight: 800;
-      letter-spacing: -0.5px;
-      margin: 0;
-      color: #FFFFFF;
-    }
-    .brand-sub {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 2px;
-      color: #94A3B8;
-      margin-top: 4px;
-    }
-    .content {
-      padding: 36px 32px;
-    }
-    .reference-box {
-      background-color: #FFF7ED;
-      border: 1px solid #FFEDD5;
-      border-left: 4px solid #FF6200;
-      border-radius: 8px;
-      padding: 16px 20px;
-      margin: 24px 0;
-    }
-    .reference-label {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 1.5px;
-      font-weight: 700;
-      color: #C2410C;
-    }
-    .reference-id {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 22px;
-      font-weight: 800;
-      color: #0F172A;
-      margin-top: 4px;
-    }
-    .table-container {
-      margin: 28px 0;
-      border: 1px solid #E2E8F0;
-      border-radius: 10px;
-      overflow: hidden;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
-    }
-    th, td {
-      padding: 12px 18px;
-      text-align: left;
-    }
-    th {
-      background-color: #F8FAFC;
-      color: #64748B;
-      font-weight: 600;
-      border-bottom: 1px solid #E2E8F0;
-      width: 38%;
-    }
-    td {
-      color: #0F172A;
-      font-weight: 600;
-      border-bottom: 1px solid #F1F5F9;
-    }
-    tr:last-child td {
-      border-bottom: none;
-    }
-    .next-steps {
-      background-color: #F8FAFC;
-      border-radius: 10px;
-      padding: 20px;
-      margin-top: 24px;
-      border: 1px solid #E2E8F0;
-    }
-    .next-steps h4 {
-      margin: 0 0 8px 0;
-      font-size: 13px;
-      color: #0F172A;
-      text-transform: uppercase;
-      letter-spacing: 1px;
-    }
-    .next-steps p {
-      margin: 0;
-      font-size: 13px;
-      color: #475569;
-      line-height: 1.5;
-    }
-    .footer {
-      background-color: #0F172A;
-      color: #94A3B8;
-      padding: 24px 32px;
-      font-size: 12px;
-      line-height: 1.6;
-      border-top: 1px solid #1E293B;
-      text-align: center;
-    }
-    .footer strong {
-      color: #FFFFFF;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <div class="brand-logo">TGL</div>
-      <h1 class="brand-title">Quotation Inquiry Registered</h1>
-      <div class="brand-sub">TransGlobe-Logistics</div>
-    </div>
-    
-    <div class="content">
-      <p style="font-size: 15px; line-height: 1.5; margin-top: 0;">
-        Dear <strong>${full_name}</strong>,
-      </p>
-      <p style="font-size: 14px; line-height: 1.6; color: #475569;">
-        Thank you for contacting TransGlobe-Logistics. We have received your freight quotation request and our global dispatch operations desk has assigned a dedicated tariff specialist to analyze your transit corridor.
-      </p>
-
-      <div class="reference-box">
-        <div class="reference-label">Quotation Reference Number</div>
-        <div class="reference-id">${reference_number}</div>
-      </div>
-
-      <div class="table-container">
-        <table>
-          <tr>
-            <th>Freight Solution</th>
-            <td>${freight_type}</td>
-          </tr>
-          <tr>
-            <th>Origin (Departure)</th>
-            <td>${departure_country}</td>
-          </tr>
-          <tr>
-            <th>Destination (Recipient)</th>
-            <td>${recipient_country}</td>
-          </tr>
-          <tr>
-            <th>Estimated Weight</th>
-            <td>${weight || 'Standard Freight Consignment'}</td>
-          </tr>
-          <tr>
-            <th>Contact Email</th>
-            <td>${email}</td>
-          </tr>
-          <tr>
-            <th>Contact Phone</th>
-            <td>${phone || 'Not provided'}</td>
-          </tr>
-        </table>
-      </div>
-
-      <div class="next-steps">
-        <h4>What Happens Next?</h4>
-        <p>
-          Our logistics analysts will evaluate active maritime, air cargo, and land freight corridors for optimal speed and cost efficiency. You will receive an official, itemized commercial invoice quotation via email within <strong>2 to 4 business hours</strong>.
-        </p>
-      </div>
-    </div>
-
-    <div class="footer">
-      <p style="margin: 0 0 6px 0;">
-        <strong>TransGlobe-Logistics Global Dispatch</strong>
-      </p>
-      <p style="margin: 0 0 6px 0;">
-        24/7 Operations Hotline: +1 (800) 845-TGL &bull; operations@transglobe-logistics.com
-      </p>
-      <p style="margin: 0; font-size: 11px; color: #64748B;">
-        This is an automated operational notification. Consignment manifests and quotations are processed under IATA, IMO, and ISO 9001:2015 international standards.
-      </p>
-    </div>
-  </div>
-</body>
-</html>
+  const nextStepsHtml = `
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin: 22px 0 0 0; background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;">
+      <tr>
+        <td style="padding: 16px 18px;">
+          <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #0F172A; margin-bottom: 6px;">
+            What Happens Next?
+          </div>
+          <p style="margin: 0; font-size: 13px; line-height: 1.55; color: #475569;">
+            Our logistics analysts are evaluating active maritime, air cargo, and land freight corridors for optimal transit speed and cost efficiency. You will receive an official, itemized commercial quotation within <strong style="color: #0F172A;">2 to 4 business hours</strong>.
+          </p>
+        </td>
+      </tr>
+    </table>
   `;
+
+  return buildExecutiveEmailShell({
+    documentTitle: `Freight Quotation Confirmation (${reference_number}) | TransGlobe-Logistics`,
+    headerBadge: 'QUOTATION REGISTERED',
+    greetingName: full_name || 'Valued Client',
+    introHtml:
+      'Thank you for contacting TransGlobe-Logistics. We have received your freight quotation request and assigned a dedicated dispatch tariff specialist to review your corridor.',
+    highlightLabel: 'QUOTATION REFERENCE NUMBER',
+    highlightValue: reference_number,
+    highlightIsMono: true,
+    detailsTitle: 'QUOTATION DETAILS',
+    detailRows: [
+      { label: 'Freight Solution', value: freight_type || 'Multimodal Freight' },
+      { label: 'Origin (Departure)', value: departure_country || 'Unspecified' },
+      { label: 'Destination (Recipient)', value: recipient_country || 'Unspecified' },
+      { label: 'Estimated Weight', value: weight || 'Standard Freight Consignment' },
+      { label: 'Contact Email', value: email || 'Not provided' },
+      { label: 'Contact Phone', value: phone || 'Not provided' },
+    ],
+    preFooterHtml: nextStepsHtml,
+  });
 }
 
 /**
  * Generate internal alert email HTML for WWIL Operations Team
  */
 function buildOperationsAlertHtml(quote) {
-  return `
-<!DOCTYPE html>
-<html>
-<head>
-  <style>
-    body { font-family: monospace, sans-serif; font-size: 13px; line-height: 1.5; color: #1E293B; background: #F8FAFC; }
-    .card { max-width: 600px; margin: 20px auto; background: white; padding: 24px; border-radius: 8px; border: 1px solid #CBD5E1; }
-    .badge { display: inline-block; background: #FF6200; color: white; padding: 4px 8px; font-weight: bold; border-radius: 4px; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="badge">NEW INBOUND QUOTE ALERT</div>
-    <h2>Reference: ${quote.reference_number}</h2>
-    <p>A new quotation inquiry has been received through the TransGlobe-Logistics public portal:</p>
-    <ul>
-      <li><strong>Client:</strong> ${quote.full_name} (${quote.email} / ${quote.phone || 'N/A'})</li>
-      <li><strong>Mode:</strong> ${quote.freight_type}</li>
-      <li><strong>Origin:</strong> ${quote.departure_country}</li>
-      <li><strong>Destination:</strong> ${quote.recipient_country}</li>
-      <li><strong>Weight:</strong> ${quote.weight || 'Unspecified'}</li>
-      <li><strong>Logged At:</strong> ${new Date().toISOString()}</li>
-    </ul>
-    <p>Please review carrier rates and issue formal quotation within SLA (4 hours).</p>
-  </div>
-</body>
-</html>
-  `;
+  return buildExecutiveEmailShell({
+    documentTitle: `Inbound Quote Alert (${quote.reference_number}) | TransGlobe-Logistics`,
+    headerBadge: 'DISPATCH ALERT',
+    greetingName: 'Operations Team',
+    introHtml: `A new freight quotation inquiry (<strong style="color: #0F172A;">${escapeHtml(quote.reference_number)}</strong>) has been logged via the TransGlobe-Logistics portal.`,
+    highlightLabel: 'QUOTATION REFERENCE',
+    highlightValue: quote.reference_number,
+    highlightIsMono: true,
+    detailsTitle: 'INBOUND QUOTE DETAILS',
+    detailRows: [
+      { label: 'Client Name', value: quote.full_name || 'Unspecified' },
+      { label: 'Contact', value: `${quote.email || 'N/A'} / ${quote.phone || 'N/A'}` },
+      { label: 'Freight Mode', value: quote.freight_type || 'Unspecified' },
+      { label: 'Origin', value: quote.departure_country || 'Unspecified' },
+      { label: 'Destination', value: quote.recipient_country || 'Unspecified' },
+      { label: 'Estimated Weight', value: quote.weight || 'Unspecified' },
+      { label: 'Logged At (UTC)', value: new Date().toISOString(), isMono: true },
+    ],
+  });
 }
 
 /**
@@ -300,7 +350,6 @@ async function sendQuoteConfirmationEmail(quote) {
     return { success: true, simulated: true, message: 'Missing recipient email, skipped' };
   }
 
-  // Gracefully skip if Resend is not configured
   if (!resend) {
     console.warn(`[Email Skipped - Resend not configured] Simulated quote confirmation to ${quote.email} (Ref: ${quote.reference_number})`);
     return {
@@ -315,8 +364,9 @@ async function sendQuoteConfirmationEmail(quote) {
 
     const result = await resend.emails.send({
       from: SENDER_EMAIL,
+      replyTo: REPLY_TO_EMAIL,
       to: [quote.email],
-      subject: `TransGlobe-Logistics Freight Quotation Confirmation - ${quote.reference_number}`,
+      subject: `[TransGlobe-Logistics] Freight Quotation Confirmation (${quote.reference_number})`,
       html: htmlContent,
     });
 
@@ -349,6 +399,7 @@ async function sendOperationsAlertEmail(quote) {
 
     const result = await resend.emails.send({
       from: SENDER_EMAIL,
+      replyTo: quote.email || REPLY_TO_EMAIL,
       to: [SUPPORT_TEAM_EMAIL],
       subject: `[DISPATCH ALERT] New Quote Request: ${quote.reference_number} (${quote.departure_country} -> ${quote.recipient_country})`,
       html: htmlContent,
@@ -385,25 +436,22 @@ async function sendShipmentCreatedEmail(parcel) {
   }
 
   try {
+    const status = parcel.status || 'Order Received';
+    const htmlContent = buildShipmentEmailHtml(
+      parcel,
+      {
+        location_name: parcel.current_location_name || parcel.origin_address,
+        notes: 'Consignment manifested and registered into the TransGlobe-Logistics global network.',
+      },
+      'created'
+    );
+
     const result = await resend.emails.send({
       from: SENDER_EMAIL,
+      replyTo: REPLY_TO_EMAIL,
       to: [recipientEmail],
-      subject: `TransGlobe-Logistics Shipment Manifested - ${parcel.tracking_number}`,
-      html: `
-        <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b;">
-          <h2 style="color: #2563EB;">TransGlobe-Logistics Consignment Manifested</h2>
-          <p>Dear Customer,</p>
-          <p>Your international consignment has been entered into the TransGlobe-Logistics network.</p>
-          <div style="background: #f1f5f9; padding: 16px; border-radius: 8px; margin: 16px 0;">
-            <p style="margin: 4px 0;"><strong>Tracking Number:</strong> ${parcel.tracking_number}</p>
-            <p style="margin: 4px 0;"><strong>Mode:</strong> ${parcel.transport_mode || 'Multimodal'}</p>
-            <p style="margin: 4px 0;"><strong>Origin:</strong> ${parcel.origin_address}</p>
-            <p style="margin: 4px 0;"><strong>Destination:</strong> ${parcel.destination_address}</p>
-            <p style="margin: 4px 0;"><strong>Status:</strong> ${parcel.status || 'Order Received'}</p>
-          </div>
-          <p style="font-size: 13px; color: #64748b;">Live telemetry tracking is active 24/7 on the TransGlobe-Logistics portal.</p>
-        </div>
-      `,
+      subject: `[TransGlobe-Logistics] Shipment Status Update: ${status} (${parcel.tracking_number})`,
+      html: htmlContent,
     });
 
     if (result.error) {
@@ -436,21 +484,15 @@ async function sendStatusUpdateEmail(parcel, checkpoint = {}) {
   }
 
   try {
+    const status = parcel.status || 'In Transit';
+    const htmlContent = buildShipmentEmailHtml(parcel, checkpoint, 'update');
+
     const result = await resend.emails.send({
       from: SENDER_EMAIL,
+      replyTo: REPLY_TO_EMAIL,
       to: [recipientEmail],
-      subject: `TransGlobe-Logistics Status Update: ${parcel.tracking_number} - ${parcel.status}`,
-      html: `
-        <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #1e293b;">
-          <h2 style="color: #2563EB;">TransGlobe-Logistics Telemetry Update</h2>
-          <p>Consignment <strong>${parcel.tracking_number}</strong> status has been updated to: <strong>${parcel.status}</strong></p>
-          <div style="background: #f1f5f9; padding: 16px; border-radius: 8px; margin: 16px 0;">
-            <p style="margin: 4px 0;"><strong>Current Waypoint:</strong> ${checkpoint.location_name || parcel.current_location_name || 'In Transit'}</p>
-            <p style="margin: 4px 0;"><strong>Status:</strong> ${parcel.status}</p>
-            ${checkpoint.notes ? `<p style="margin: 4px 0;"><strong>Operations Note:</strong> ${checkpoint.notes}</p>` : ''}
-          </div>
-        </div>
-      `,
+      subject: `[TransGlobe-Logistics] Shipment Status Update: ${status} (${parcel.tracking_number})`,
+      html: htmlContent,
     });
 
     if (result.error) {
@@ -466,6 +508,9 @@ async function sendStatusUpdateEmail(parcel, checkpoint = {}) {
 }
 
 module.exports = {
+  buildShipmentEmailHtml,
+  buildQuoteConfirmationHtml,
+  buildOperationsAlertHtml,
   sendQuoteConfirmationEmail,
   sendOperationsAlertEmail,
   sendShipmentCreatedEmail,
