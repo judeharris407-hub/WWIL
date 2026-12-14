@@ -23,6 +23,9 @@ const quoteRoutes = require('./src/routes/quotes');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+// Trust first reverse-proxy hop (Render/Vercel/Nginx) for accurate client IP rate limiting
+app.set('trust proxy', 1);
+
 // ==============================================================================
 // 1. Core Security & Middleware
 // ==============================================================================
@@ -35,35 +38,67 @@ app.use(
   })
 );
 
-// Explicit Origin Allowlist for CORS
-const explicitAllowlist = [
+// Explicit Origin Allowlist for CORS (comma-separated CORS_ORIGIN + FRONTEND_URL + production domains)
+function normalizeOrigin(origin) {
+  return String(origin || '').trim().replace(/\/+$/, '');
+}
+
+const envOrigins = [
+  ...(process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : []),
+  ...(process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(',') : []),
+]
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+const defaultAllowedOrigins = [
+  'https://transglobe-logistics.com',
+  'https://www.transglobe-logistics.com',
+  'https://wwil.vercel.app',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
-  process.env.FRONTEND_URL,
-].filter(Boolean);
+];
+
+const allowedOrigins = Array.from(new Set([...defaultAllowedOrigins, ...envOrigins]));
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true; // Non-browser requests (curl, server-to-server, mobile apps)
+  const normalized = normalizeOrigin(origin);
+  if (allowedOrigins.includes(normalized)) return true;
+
+  try {
+    const parsed = new URL(normalized);
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'transglobe-logistics.com' ||
+        parsed.hostname.endsWith('.transglobe-logistics.com') ||
+        parsed.hostname.endsWith('.vercel.app'))
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+}
 
 const corsOptions = {
   origin: function (origin, callback) {
-    // Allow non-browser requests (e.g. mobile apps, curl, server-to-server)
-    if (!origin) return callback(null, true);
-
-    // Direct match against explicit allowlist
-    if (explicitAllowlist.includes(origin)) {
+    if (isAllowedOrigin(origin)) {
       return callback(null, true);
     }
 
-    // Match *.vercel.app preview and production domains if FRONTEND_URL not strictly locked
-    if (origin.endsWith('.vercel.app')) {
-      return callback(null, true);
-    }
-
-    callback(new Error(`CORS blocked request from unauthorized origin: ${origin}`));
+    // Never pass an Error into Express's 500 error middleware for disallowed origins
+    console.warn(`[CORS] Blocked request from unauthorized origin: ${origin}`);
+    return callback(null, false);
   },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
   credentials: true,
+  optionsSuccessStatus: 204,
 };
 app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 // Body Parsing Middleware with 50kb limit to prevent payload overload attacks
 app.use(express.json({ limit: '50kb' }));
@@ -211,8 +246,9 @@ app.use((req, res) => {
 
 // Global Server Error Handler
 app.use((err, req, res, next) => {
-  console.error('❌ [Server Error]:', err.stack || err.message);
-  res.status(err.status || 500).json({
+  const statusCode = err.status || err.statusCode || 500;
+  console.error(`❌ [Server Error] ${req.method} ${req.originalUrl} (${statusCode}):`, err.stack || err.message);
+  res.status(statusCode).json({
     success: false,
     error: err.message || 'Internal Enterprise Logistics Server Error',
   });

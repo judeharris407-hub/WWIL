@@ -122,7 +122,12 @@ router.get('/:trackingNumber', async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('❌ [Public Tracking Error]:', error);
+    console.error('❌ [Public Tracking Error]:', {
+      trackingNumber: normalizedTracking,
+      code: error.code,
+      message: error.message,
+      stack: error.stack,
+    });
     return res.status(500).json({
       success: false,
       error: 'Internal server error while executing tracking inquiry.',

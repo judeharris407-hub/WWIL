@@ -19,7 +19,7 @@ export default function TrackingSearchCard({ initialCode = '' }: TrackingSearchC
     if (!code) return;
 
     setIsSubmitting(true);
-    router.push(`/track-order?id=${encodeURIComponent(code)}`);
+    router.push(`/track-order?tracking=${encodeURIComponent(code)}`);
   };
 
   return (

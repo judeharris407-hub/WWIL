@@ -52,6 +52,8 @@ async function ensureSchemaReady() {
         ADD COLUMN IF NOT EXISTS manual_pin_override BOOLEAN DEFAULT FALSE;
         ALTER TABLE parcels
         ADD COLUMN IF NOT EXISTS auto_eta_enabled BOOLEAN DEFAULT FALSE;
+        ALTER TABLE shipment_history
+        ADD COLUMN IF NOT EXISTS tracking_number VARCHAR(100);
       `)
       .catch((migErr) => {
         schemaReadyPromise = null;

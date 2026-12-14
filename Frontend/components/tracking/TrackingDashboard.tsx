@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import dynamic from 'next/dynamic';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { 
   Plane, 
   Ship, 
@@ -43,9 +44,20 @@ interface TrackingDashboardProps {
 }
 
 export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDashboardProps) {
-  const [searchInput, setSearchInput] = useState(initialTrackingId || '');
-  const [currentId, setCurrentId] = useState(initialTrackingId || '');
-  const [shipment, setShipment] = useState<Shipment | null>(() => (initialTrackingId ? getShipmentById(initialTrackingId) : null));
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const resolvedUrlId = (
+    searchParams?.get('tracking') ||
+    searchParams?.get('id') ||
+    initialTrackingId ||
+    ''
+  )
+    .trim()
+    .toUpperCase();
+
+  const [searchInput, setSearchInput] = useState(resolvedUrlId);
+  const [currentId, setCurrentId] = useState(resolvedUrlId);
+  const [shipment, setShipment] = useState<Shipment | null>(() => (resolvedUrlId ? getShipmentById(resolvedUrlId) : null));
   const [copied, setCopied] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
@@ -67,12 +79,14 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
 
     const apiUrl = getApiBaseUrl();
 
+    let serverErrorMessage: string | null = null;
+
     try {
       // 1. Query the live Express backend endpoint: GET /api/tracking/:trackingNumber
       const response = await fetch(`${apiUrl}/tracking/${encodeURIComponent(code)}`, {
         cache: 'no-store',
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (response.ok && data.success && data.parcel) {
         const transformed = transformBackendParcelToShipment(data.parcel);
@@ -85,6 +99,9 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
         setIsLoading(false);
         setErrorMessage(data.error || `No consignment matching "${code}" was found in our global logistics database. Please verify the tracking code or contact central operations.`);
         return;
+      } else {
+        serverErrorMessage = data.error || `Tracking server returned status ${response.status}.`;
+        console.warn('[Tracking] API returned non-OK status:', response.status, serverErrorMessage);
       }
     } catch (networkErr) {
       console.warn('[Tracking] Live API unreachable, checking local dataset:', networkErr);
@@ -99,9 +116,20 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
     } else {
       setShipment(null);
       setIsLoading(false);
-      setErrorMessage(`No consignment matching "${code}" was found in our global logistics database. Please verify your tracking number and try again.`);
+      setErrorMessage(
+        serverErrorMessage ||
+          `No consignment matching "${code}" was found in our global logistics database. Please verify your tracking number and try again.`
+      );
     }
   };
+
+  // Sync state when URL query parameters (?tracking= or ?id=) change via navigation
+  useEffect(() => {
+    if (resolvedUrlId && resolvedUrlId !== currentId) {
+      setSearchInput(resolvedUrlId);
+      setCurrentId(resolvedUrlId);
+    }
+  }, [resolvedUrlId]);
 
   // Sync with API on mount & on ID change
   useEffect(() => {
@@ -128,7 +156,9 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
     e.preventDefault();
     if (searchInput.trim()) {
       const code = searchInput.trim().toUpperCase();
+      setSearchInput(code);
       setCurrentId(code);
+      router.replace(`/track-order?tracking=${encodeURIComponent(code)}`, { scroll: false });
       fetchTrackingData(code);
     }
   };

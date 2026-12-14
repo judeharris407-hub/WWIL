@@ -10,12 +10,60 @@ const quoteRoutes = require('./routes/quotes');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Middleware
-app.use(cors({
-  origin: '*', // Allow frontend client connections
+app.set('trust proxy', 1);
+
+function normalizeOrigin(origin) {
+  return String(origin || '').trim().replace(/\/+$/, '');
+}
+
+const envOrigins = [
+  ...(process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : []),
+  ...(process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(',') : []),
+]
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+const allowedOrigins = Array.from(
+  new Set([
+    'https://transglobe-logistics.com',
+    'https://www.transglobe-logistics.com',
+    'https://wwil.vercel.app',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    ...envOrigins,
+  ])
+);
+
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin) return callback(null, true);
+    const normalized = normalizeOrigin(origin);
+    if (allowedOrigins.includes(normalized)) return callback(null, true);
+    try {
+      const parsed = new URL(normalized);
+      if (
+        parsed.protocol === 'https:' &&
+        (parsed.hostname === 'transglobe-logistics.com' ||
+          parsed.hostname.endsWith('.transglobe-logistics.com') ||
+          parsed.hostname.endsWith('.vercel.app'))
+      ) {
+        return callback(null, true);
+      }
+    } catch {
+      return callback(null, false);
+    }
+    console.warn(`[CORS] Blocked request from unauthorized origin: ${origin}`);
+    return callback(null, false);
+  },
   methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
-}));
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+  credentials: true,
+  optionsSuccessStatus: 204,
+};
+
+// Middleware
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

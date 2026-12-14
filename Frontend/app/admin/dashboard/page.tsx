@@ -978,7 +978,7 @@ export default function AdminDashboardPage() {
                           </button>
 
                           <Link
-                            href={`/track-order?id=${s.id}`}
+                            href={`/track-order?tracking=${encodeURIComponent(s.id)}`}
                             target="_blank"
                             className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 transition-colors"
                             title="View in Customer Tracking Portal"

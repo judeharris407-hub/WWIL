@@ -45,6 +45,7 @@ CREATE INDEX IF NOT EXISTS idx_parcels_tracking ON parcels(tracking_number);
 CREATE TABLE IF NOT EXISTS shipment_history (
     id SERIAL PRIMARY KEY,
     parcel_id INT REFERENCES parcels(id) ON DELETE CASCADE,
+    tracking_number VARCHAR(100),
     status VARCHAR(50) NOT NULL,
     location_name VARCHAR(255) NOT NULL,
     latitude NUMERIC(10, 6),
