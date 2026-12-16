@@ -485,6 +485,14 @@ export function transformBackendParcelToShipment(parcel: any): Shipment {
   const resolvedTotalFreight = Number.isFinite(parsedTotalFreight) ? parsedTotalFreight : null;
   const resolvedCurrency = (parcel.currency || 'USD').toString().trim().toUpperCase();
 
+  const trackingIdStr = String(parcel.tracking_number || parcel.trackingNumber || '').trim().toUpperCase();
+  const cleanEmailField = (val: unknown): string | undefined => {
+    if (!val || typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    if (!trimmed || (trackingIdStr && trimmed.toUpperCase() === trackingIdStr)) return undefined;
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) ? trimmed : undefined;
+  };
+
   return {
     id: parcel.tracking_number || parcel.trackingNumber,
     dbId: parcel.id,
@@ -497,12 +505,12 @@ export function transformBackendParcelToShipment(parcel: any): Shipment {
     senderCompany: parcel.sender_company || parcel.senderCompany || undefined,
     senderAddress: parcel.sender_address || parcel.senderAddress || originAddressStr,
     senderPhone: parcel.sender_phone || parcel.senderPhone || undefined,
-    senderEmail: parcel.sender_email || parcel.senderEmail || undefined,
+    senderEmail: cleanEmailField(parcel.sender_email || parcel.senderEmail),
     receiverName: parcel.recipient_name || parcel.recipientName || parcel.receiver_name || parcel.receiverName,
     receiverCompany: parcel.recipient_company || parcel.recipientCompany || parcel.receiver_company || parcel.receiverCompany || undefined,
     receiverAddress: parcel.recipient_address || parcel.recipientAddress || parcel.receiver_address || parcel.receiverAddress || destAddressStr,
     recipientPhone: parcel.recipient_phone || parcel.recipientPhone || parcel.receiver_phone || parcel.receiverPhone || undefined,
-    recipientEmail: parcel.recipient_email || parcel.recipientEmail || parcel.receiver_email || parcel.receiverEmail || undefined,
+    recipientEmail: cleanEmailField(parcel.recipient_email || parcel.recipientEmail || parcel.receiver_email || parcel.receiverEmail),
     description: parcel.description || parcel.package_description || parcel.packageDescription || parcel.cargo_description || undefined,
     quantity: parcel.quantity ?? parcel.total_pieces ?? parcel.package_count ?? parcel.pieces ?? undefined,
     dimensions: parcel.dimensions || parcel.package_dimensions || undefined,

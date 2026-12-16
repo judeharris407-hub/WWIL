@@ -12,13 +12,66 @@ const SLATE_100: RGB = [241, 245, 249];
 const SLATE_50: RGB = [248, 250, 252];
 const WHITE: RGB = [255, 255, 255];
 
-function safeText(val: string | number | null | undefined): string {
-  if (val === null || val === undefined) return '—';
-  const str = String(val).trim();
-  return str.length > 0 ? str : '—';
+/**
+ * Normalizes text to safe WinAnsi ASCII for jsPDF's built-in fonts so
+ * characters like em-dashes or bullets never render blank in PDF viewers.
+ */
+function toWinAnsiAscii(text: string): string {
+  return text
+    .replace(/[\u2014\u2013]/g, '-')
+    .replace(/\u2022/g, '|')
+    .replace(/\u2192/g, '->')
+    .replace(/m\u00B3/gi, 'CBM')
+    .replace(/\u00B0/g, ' deg')
+    .replace(/[^\x20-\x7E\n]/g, '');
 }
 
-function formatDate(raw?: string, fallback?: string): string {
+function safeText(val: string | number | null | undefined, fallback = 'N/A'): string {
+  if (val === null || val === undefined) return fallback;
+  const raw = String(val).trim();
+  if (raw.length === 0 || raw === '—' || raw === '-' || raw.toLowerCase() === 'null' || raw.toLowerCase() === 'undefined') {
+    return fallback;
+  }
+  const clean = toWinAnsiAscii(raw).trim();
+  return clean.length > 0 ? clean : fallback;
+}
+
+function sanitizeEmail(val: string | null | undefined, trackingId?: string): string | null {
+  if (!val) return null;
+  const trimmed = toWinAnsiAscii(String(val)).trim();
+  if (!trimmed) return null;
+  if (trackingId && trimmed.toUpperCase() === trackingId.trim().toUpperCase()) {
+    return null;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+function isRawTelemetryLocation(val?: string | null): boolean {
+  if (!val) return true;
+  const s = String(val).trim();
+  if (!s || s === '—' || s === '-') return true;
+  if (/^Waypoint\s*\(/i.test(s)) return true;
+  if (/\d+\.\d+\s*(?:\u00B0|deg)/i.test(s)) return true;
+  if (/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/.test(s)) return true;
+  return false;
+}
+
+function isInternalTelemetryNote(val?: string | null): boolean {
+  if (!val) return true;
+  const s = String(val).trim();
+  if (!s || s === '—' || s === '-') return true;
+  if (/manual pin (position|control)/i.test(s)) return true;
+  if (/auto-eta movement/i.test(s)) return true;
+  if (/pin reset to origin/i.test(s)) return true;
+  if (/live gps pin locked/i.test(s)) return true;
+  if (/\d+\.\d+\s*(?:\u00B0|deg)/i.test(s)) return true;
+  return false;
+}
+
+function formatDate(raw?: string, fallback = 'N/A'): string {
   if (raw) {
     const d = new Date(raw);
     if (!isNaN(d.getTime())) {
@@ -30,10 +83,10 @@ function formatDate(raw?: string, fallback?: string): string {
       });
     }
   }
-  return safeText(fallback);
+  return safeText(fallback, fallback);
 }
 
-function formatTimestamp(raw?: string, fallback?: string): string {
+function formatTimestamp(raw?: string, fallback = 'Live Status Active'): string {
   if (raw) {
     const d = new Date(raw);
     if (!isNaN(d.getTime())) {
@@ -46,14 +99,17 @@ function formatTimestamp(raw?: string, fallback?: string): string {
       });
     }
   }
-  return safeText(fallback);
+  return safeText(fallback, 'Live Status Active');
 }
 
-function formatFreightAmount(amount?: number | null, currency?: string): string {
-  if (amount === null || amount === undefined || !Number.isFinite(Number(amount))) {
-    return '—';
+function formatFreightAmount(amount?: number | string | null, currency?: string): string {
+  if (amount === null || amount === undefined || String(amount).trim() === '') {
+    return 'Pending / On File';
   }
-  const num = Number(amount);
+  const num = Number(String(amount).replace(/[^0-9.-]/g, ''));
+  if (!Number.isFinite(num)) {
+    return 'Pending / On File';
+  }
   const curr = (currency || 'USD').trim().toUpperCase() || 'USD';
   try {
     return `${new Intl.NumberFormat('en-US', {
@@ -101,6 +157,64 @@ function getLatestCheckpoint(shipment: Shipment): Checkpoint | null {
   return best;
 }
 
+function resolveConsistentLatestStatusInfo(
+  shipment: Shipment,
+  latestCp: Checkpoint | null
+): { statusLabel: string; timeLabel: string; locationLabel: string; remarksLabel: string } {
+  const statusLabel = safeText(shipment.status || latestCp?.title, 'In Transit');
+  const statusLower = statusLabel.toLowerCase();
+
+  const originHub = safeText(shipment.origin?.name, 'Origin Terminal');
+  const destHub = safeText(shipment.destination?.name, 'Destination Terminal');
+
+  let locationLabel: string;
+  if (statusLower.includes('delivered')) {
+    locationLabel = destHub;
+  } else if (statusLower.includes('order received') || statusLower.includes('pending')) {
+    locationLabel = originHub;
+  } else if (!isRawTelemetryLocation(shipment.currentLocation?.name)) {
+    locationLabel = safeText(shipment.currentLocation?.name, originHub);
+  } else if (!isRawTelemetryLocation(latestCp?.location)) {
+    locationLabel = safeText(latestCp?.location, originHub);
+  } else if (statusLower.includes('out for delivery')) {
+    locationLabel = `${destHub} (Local Delivery Hub)`;
+  } else if (statusLower.includes('hold') || statusLower.includes('customs')) {
+    locationLabel = `${destHub} Customs Clearance Hub`;
+  } else {
+    locationLabel = `${originHub} -> ${destHub} Transit Corridor`;
+  }
+
+  let remarksLabel: string;
+  if (!isInternalTelemetryNote(shipment.remarks)) {
+    remarksLabel = safeText(shipment.remarks);
+  } else if (
+    latestCp &&
+    !isInternalTelemetryNote(latestCp.detail) &&
+    (!latestCp.title ||
+      latestCp.title.toLowerCase().includes(statusLower) ||
+      statusLower.includes(latestCp.title.toLowerCase().replace('status:', '').trim()))
+  ) {
+    remarksLabel = safeText(latestCp.detail);
+  } else if (statusLower.includes('delivered')) {
+    remarksLabel = `Consignment delivered and confirmed at destination hub (${destHub}).`;
+  } else if (statusLower.includes('out for delivery')) {
+    remarksLabel = `Shipment cleared and out for final delivery from ${locationLabel} to ${destHub}.`;
+  } else if (statusLower.includes('hold') || statusLower.includes('customs')) {
+    remarksLabel = `Consignment currently held for customs clearance or regulatory review at ${locationLabel}.`;
+  } else if (statusLower.includes('order received') || statusLower.includes('pending')) {
+    remarksLabel = `Consignment manifested and awaiting outbound dispatch from ${originHub}.`;
+  } else {
+    remarksLabel = `Consignment in active transit along the ${originHub} to ${destHub} corridor (${locationLabel}).`;
+  }
+
+  const timeLabel = safeText(
+    latestCp?.time || shipment.lastUpdated || formatTimestamp(shipment.departure_at),
+    'Live Status Active'
+  );
+
+  return { statusLabel, timeLabel, locationLabel, remarksLabel };
+}
+
 /**
  * Draws a crisp deterministic Code-128-style vector barcode block inside the receipt header.
  */
@@ -112,7 +226,7 @@ function drawTrackingBarcode(
   width: number,
   height: number
 ) {
-  const cleanId = (trackingId || 'TGL-MANIFEST').toUpperCase();
+  const cleanId = toWinAnsiAscii(trackingId || 'TGL-MANIFEST').toUpperCase();
   const barZoneX = x + 3;
   const barZoneW = width - 6;
   const barY = y + 2.5;
@@ -125,7 +239,7 @@ function drawTrackingBarcode(
   doc.roundedRect(x, y, width, height, 1.5, 1.5, 'FD');
 
   // Generate deterministic pattern: start guard + character weights + end guard
-  const units: number[] = [2, 1, 1, 2, 1]; // start guard
+  const units: number[] = [2, 1, 1, 2, 1];
   for (let i = 0; i < cleanId.length; i++) {
     const code = cleanId.charCodeAt(i);
     units.push(1 + (code % 3));
@@ -133,7 +247,7 @@ function drawTrackingBarcode(
     units.push(1 + ((code >> 4) % 3));
     units.push(1 + ((code >> 6) % 2));
   }
-  units.push(2, 1, 1, 1, 2); // stop guard
+  units.push(2, 1, 1, 1, 2);
 
   const totalUnits = units.reduce((acc, u) => acc + u, 0);
   const unitW = barZoneW / totalUnits;
@@ -246,7 +360,7 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
   doc.text(safeText(shipment.id), margin + 43, y + 6.9);
 
   // Right status pill
-  const statusUpper = safeText(shipment.status).toUpperCase();
+  const statusUpper = safeText(shipment.status, 'IN TRANSIT').toUpperCase();
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.8);
   const pillTextW = doc.getTextWidth(statusUpper);
@@ -271,21 +385,24 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
   const colGap = 4.5;
   const colW = (contentWidth - colGap) / 2;
 
+  const validSenderEmail = sanitizeEmail(shipment.senderEmail, shipment.id);
+  const validRecipientEmail = sanitizeEmail(shipment.recipientEmail, shipment.id);
+
   type CardRow = { label: string; value: string };
   const shipperRows: CardRow[] = [
     { label: 'Name / Contact', value: safeText(shipment.senderName) },
     ...(shipment.senderCompany ? [{ label: 'Company', value: safeText(shipment.senderCompany) }] : []),
     { label: 'Address / Hub', value: safeText(shipment.senderAddress || shipment.origin.name) },
-    { label: 'Phone', value: safeText(shipment.senderPhone) },
-    { label: 'Email', value: safeText(shipment.senderEmail) },
+    { label: 'Phone', value: safeText(shipment.senderPhone, 'N/A') },
+    ...(validSenderEmail ? [{ label: 'Email', value: validSenderEmail }] : []),
   ];
 
   const receiverRows: CardRow[] = [
     { label: 'Name / Contact', value: safeText(shipment.receiverName) },
     ...(shipment.receiverCompany ? [{ label: 'Company', value: safeText(shipment.receiverCompany) }] : []),
     { label: 'Address / Hub', value: safeText(shipment.receiverAddress || shipment.destination.name) },
-    { label: 'Phone', value: safeText(shipment.recipientPhone) },
-    { label: 'Email', value: safeText(shipment.recipientEmail) },
+    { label: 'Phone', value: safeText(shipment.recipientPhone, 'N/A') },
+    ...(validRecipientEmail ? [{ label: 'Email', value: validRecipientEmail }] : []),
   ];
 
   const measurePartyCard = (rows: CardRow[]): { totalH: number; measured: Array<{ label: string; lines: string[]; rowH: number }> } => {
@@ -304,7 +421,7 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
 
   const shipperMetrics = measurePartyCard(shipperRows);
   const receiverMetrics = measurePartyCard(receiverRows);
-  const partyCardH = Math.max(shipperMetrics.totalH, receiverMetrics.totalH, 42);
+  const partyCardH = Math.max(shipperMetrics.totalH, receiverMetrics.totalH, 38);
 
   ensureSpace(partyCardH + 4);
 
@@ -355,20 +472,24 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
   // 4. SHIPMENT & PAYMENT DETAILS (STRUCTURED ALIGNED GRID)
   // =========================================================================
   const resolvedMode = safeText(shipment.transportMode || `${shipment.type} Freight`);
-  const resolvedPieces =
-    shipment.pieces && shipment.pieces !== '—'
-      ? safeText(shipment.pieces)
-      : safeText(shipment.quantity);
+  const resolvedPieces = safeText(shipment.pieces) !== 'N/A'
+    ? safeText(shipment.pieces)
+    : safeText(shipment.quantity, 'N/A');
   const resolvedPickup = shipment.departure_at
-    ? formatDate(shipment.departure_at, shipment.departedAt)
+    ? formatDate(shipment.departure_at, safeText(shipment.departedAt))
     : safeText(shipment.departedAt);
   const resolvedExpectedDelivery =
-    shipment.eta && shipment.eta !== 'Pending Schedule'
-      ? safeText(shipment.eta)
+    shipment.eta && shipment.eta !== 'Pending Schedule' && shipment.eta !== '—'
+      ? safeText(shipment.eta, 'Pending Schedule')
       : shipment.eta_at
-      ? formatDate(shipment.eta_at, '—')
-      : '—';
+      ? formatDate(shipment.eta_at, 'Pending Schedule')
+      : 'Pending Schedule';
+  const resolvedPaymentMode = safeText(shipment.paymentMode, 'Pending / On File');
   const resolvedFreightFormatted = formatFreightAmount(shipment.totalFreight, shipment.currency);
+  const hasNumericFreight =
+    shipment.totalFreight !== null &&
+    shipment.totalFreight !== undefined &&
+    Number.isFinite(Number(shipment.totalFreight));
 
   const detailFields: Array<{ label: string; value: string; highlight?: boolean }> = [
     { label: 'Origin Terminal / Port', value: safeText(shipment.origin.name) },
@@ -379,8 +500,8 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
     { label: 'Service Level', value: safeText(shipment.serviceLevel) },
     { label: 'Total Weight', value: safeText(shipment.weight) },
     { label: 'Quantity / Pieces', value: resolvedPieces },
-    { label: 'Payment Mode', value: safeText(shipment.paymentMode) },
-    { label: 'Total Freight / Amount', value: resolvedFreightFormatted, highlight: shipment.totalFreight != null },
+    { label: 'Payment Mode', value: resolvedPaymentMode },
+    { label: 'Total Freight / Amount', value: resolvedFreightFormatted, highlight: hasNumericFreight },
     { label: 'Pickup / Departure Date', value: resolvedPickup },
     { label: 'Expected Delivery Date', value: resolvedExpectedDelivery },
   ];
@@ -466,12 +587,12 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
   // 5. CARGO / PACKAGE DESCRIPTION SUMMARY
   // =========================================================================
   const extraSpecs: string[] = [];
-  if (shipment.dimensions) extraSpecs.push(`Dimensions: ${shipment.dimensions}`);
-  if (shipment.volumeCbm) extraSpecs.push(`Volume: ${shipment.volumeCbm}`);
-  if (shipment.volumetricWeight) extraSpecs.push(`Volumetric Weight: ${shipment.volumetricWeight}`);
-  if (shipment.referenceNo) extraSpecs.push(`Reference No: ${shipment.referenceNo}`);
+  if (shipment.dimensions) extraSpecs.push(`Dimensions: ${safeText(shipment.dimensions)}`);
+  if (shipment.volumeCbm) extraSpecs.push(`Volume: ${safeText(shipment.volumeCbm)}`);
+  if (shipment.volumetricWeight) extraSpecs.push(`Volumetric Weight: ${safeText(shipment.volumetricWeight)}`);
+  if (shipment.referenceNo) extraSpecs.push(`Reference No: ${safeText(shipment.referenceNo)}`);
 
-  const descriptionBody = safeText(shipment.description);
+  const descriptionBody = safeText(shipment.description, 'General commercial freight consignment.');
   const fullCargoText =
     extraSpecs.length > 0
       ? `${descriptionBody}\n${extraSpecs.join('  |  ')}`
@@ -508,16 +629,12 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
   // 6. CURRENT / LATEST STATUS BLOCK ONLY (NO HISTORICAL CHECKPOINT LOGS)
   // =========================================================================
   const latestCp = getLatestCheckpoint(shipment);
-  const latestStatusLabel = safeText(shipment.status || latestCp?.title);
-  const latestTimeLabel = safeText(
-    latestCp?.time || (shipment.lastUpdated ? formatTimestamp(undefined, shipment.lastUpdated) : undefined)
-  );
-  const latestLocationLabel = safeText(
-    shipment.currentLocation?.name || latestCp?.location || shipment.origin.name
-  );
-  const latestRemarksLabel = safeText(
-    shipment.remarks || latestCp?.detail || `Shipment currently recorded as ${latestStatusLabel}.`
-  );
+  const {
+    statusLabel: latestStatusLabel,
+    timeLabel: latestTimeLabel,
+    locationLabel: latestLocationLabel,
+    remarksLabel: latestRemarksLabel,
+  } = resolveConsistentLatestStatusInfo(shipment, latestCp);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.2);
@@ -593,7 +710,7 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
     doc.setFontSize(7.2);
     doc.setTextColor(...SLATE_500);
     doc.text(
-      `TransGlobe-Logistics Electronic Freight Receipt  •  Tracking ID: ${shipment.id}`,
+      `TransGlobe-Logistics Electronic Freight Receipt  |  Tracking ID: ${safeText(shipment.id)}`,
       margin,
       pageHeight - 8.5
     );
