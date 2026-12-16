@@ -10,8 +10,7 @@ import {
   CheckCircle2, 
   Building2, 
   Globe,
-  ExternalLink,
-  MessageCircle
+  Headphones
 } from 'lucide-react';
 
 export default function ContactPage() {
@@ -133,25 +132,14 @@ export default function ContactPage() {
                     <Mail className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
                     <div>
                       <span className="text-slate-400 block">Operations Email</span>
-                      <strong className="text-sm text-white">operations@transglobe-logistics.com</strong>
+                      <a
+                        href="mailto:operations@transglobe-logistics.com"
+                        className="text-sm font-bold text-white hover:text-[#3B82F6] transition-colors"
+                      >
+                        operations@transglobe-logistics.com
+                      </a>
                     </div>
                   </div>
-
-                  <a
-                    href={`https://wa.me/${(process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '13479214785').replace(/\D/g, '') || '13479214785'}?text=${encodeURIComponent('Hello TransGlobe-Logistics Support, I have an urgent freight inquiry.')}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-start gap-3 group/wa transition-colors"
-                  >
-                    <MessageCircle className="w-4 h-4 text-[#25D366] shrink-0 mt-0.5 group-hover/wa:scale-110 transition-transform" />
-                    <div>
-                      <span className="text-slate-400 block">WhatsApp Click-to-Chat</span>
-                      <strong className="text-sm text-[#25D366] group-hover/wa:underline flex items-center gap-1.5">
-                        +1 (347) 921-4785
-                        <ExternalLink className="w-3 h-3 text-emerald-400" />
-                      </strong>
-                    </div>
-                  </a>
 
                   <div className="flex items-start gap-3">
                     <Clock className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
@@ -164,25 +152,37 @@ export default function ContactPage() {
               </div>
             </div>
 
-            {/* Quick-Action Card: Chat on WhatsApp */}
-            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            {/* Quick-Action Card: Live Chat Support (Smartsupp) */}
+            <div className="bg-blue-50 border border-blue-200 rounded-2xl p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#25D366] animate-pulse"></span>
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">Instant Messaging</span>
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB] animate-pulse"></span>
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#2563EB]">Live Dispatch Chat</span>
                 </div>
-                <h3 className="font-display font-bold text-base text-slate-900">Direct WhatsApp Dispatch</h3>
-                <p className="text-xs text-slate-600">Connect directly with a dedicated freight controller for urgent queries.</p>
+                <h3 className="font-display font-bold text-base text-slate-900">24/7 Smartsupp Live Support</h3>
+                <p className="text-xs text-slate-600">Connect directly with a certified freight controller via live chat or email.</p>
               </div>
-              <a
-                href={`https://wa.me/${(process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '13479214785').replace(/\D/g, '') || '13479214785'}?text=${encodeURIComponent('Hello TransGlobe-Logistics Operations Desk, I would like to inquire about international freight tariffs and cargo space allocation.')}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="shrink-0 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#25D366] hover:bg-[#20BD5A] text-white font-bold text-xs shadow-md shadow-emerald-500/20 transition-all hover:scale-105"
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window !== 'undefined' && (window as any).smartsupp) {
+                    try {
+                      (window as any).smartsupp('chat:show');
+                      (window as any).smartsupp('chat:open');
+                      return;
+                    } catch {
+                      // Fall back to direct operations email below
+                    }
+                  }
+                  if (typeof window !== 'undefined') {
+                    window.location.href = 'mailto:operations@transglobe-logistics.com';
+                  }
+                }}
+                className="shrink-0 inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs shadow-md shadow-blue-500/20 transition-all hover:scale-105"
               >
-                <span>Chat on WhatsApp</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+                <Headphones className="w-3.5 h-3.5" />
+                <span>Start Live Chat</span>
+              </button>
             </div>
 
             <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-2">

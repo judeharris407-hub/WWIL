@@ -8,15 +8,38 @@ import { Shipment } from '@/lib/trackingData';
 import { calculateModeAwareRoute, RouteLegs, normalizeTransportMode } from '@/lib/routing';
 import { calculateLivePosition } from '@/utils/routeInterpolation';
 
-// Component to dynamically fit map bounds to route
+// Component to dynamically fit map bounds to route and keep Leaflet sized accurately
 function MapController({ coords }: { coords: [number, number][] }) {
   const map = useMap();
+
+  // Invalidate Leaflet container size on mount and resize so tile geometry stays aligned
+  useEffect(() => {
+    map.invalidateSize({ animate: false });
+    const t = setTimeout(() => map.invalidateSize({ animate: false }), 100);
+
+    const container = map.getContainer();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && container) {
+      observer = new ResizeObserver(() => {
+        map.invalidateSize({ animate: false });
+      });
+      observer.observe(container);
+    }
+
+    return () => {
+      clearTimeout(t);
+      observer?.disconnect();
+    };
+  }, [map]);
 
   useEffect(() => {
     if (coords && coords.length > 0) {
       try {
+        map.invalidateSize({ animate: false });
         const bounds = L.latLngBounds(coords);
-        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 8 });
+        const isMobile = map.getSize().x < 640;
+        const pad: [number, number] = isMobile ? [24, 24] : [60, 60];
+        map.fitBounds(bounds, { padding: pad, maxZoom: 8 });
       } catch (err) {
         console.error('Error fitting bounds:', err);
       }
@@ -290,15 +313,26 @@ export default function LiveMap({ shipment }: LiveMapProps) {
   }, [currentCoords[0], currentCoords[1]]);
 
   const currentTile = TILE_PROVIDERS[selectedProvider];
+  const mapBgColor = selectedProvider === 'esriSatellite' ? '#0a0f1c' : '#aad3df';
 
   return (
-    <div className="relative w-full h-[320px] sm:h-[420px] lg:h-[500px] rounded-2xl overflow-hidden shadow-xl border border-slate-200">
+    <div
+      className="relative w-full h-[270px] sm:h-[420px] lg:h-[500px] rounded-2xl overflow-hidden shadow-xl border border-slate-200"
+      style={{ backgroundColor: mapBgColor }}
+    >
       <MapContainer
         center={currentCoords}
         zoom={3}
+        minZoom={2}
+        maxBounds={[
+          [-85, -180],
+          [85, 180],
+        ]}
+        maxBoundsViscosity={1.0}
         scrollWheelZoom={true}
         touchZoom={true}
         className="w-full h-full"
+        style={{ backgroundColor: mapBgColor }}
       >
         <MapController coords={routeData.fullRoute} />
         

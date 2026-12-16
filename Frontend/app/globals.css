@@ -85,6 +85,7 @@ code, kbd, samp, pre, .font-mono {
   border-radius: 1rem;
   z-index: 10;
   font-family: inherit;
+  background-color: #aad3df;
 }
 
 .leaflet-popup-content-wrapper {

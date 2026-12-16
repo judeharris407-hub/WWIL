@@ -7,41 +7,14 @@ import {
   Mail, 
   Copy, 
   Check, 
-  ExternalLink, 
   Headphones, 
-  Clock, 
-  ShieldCheck, 
-  ArrowRight 
+  Clock 
 } from 'lucide-react';
-
-// Official WhatsApp Brand SVG
-function WhatsAppIcon({ className = 'w-5 h-5' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="24"
-      height="24"
-      stroke="currentColor"
-      strokeWidth="0"
-      fill="currentColor"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.62C8.75 21.41 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2M12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.15 12.04 20.15C10.56 20.15 9.11 19.76 7.85 19L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 15 3.8 13.47 3.8 11.91C3.81 7.37 7.5 3.67 12.05 3.67M9.53 7.37C9.37 7.37 9.11 7.43 8.89 7.67C8.68 7.9 8.07 8.47 8.07 9.63C8.07 10.79 8.91 11.91 9.03 12.07C9.15 12.23 10.67 14.58 13 15.58C13.56 15.82 13.99 15.96 14.33 16.07C14.89 16.25 15.4 16.22 15.81 16.16C16.26 16.09 17.2 15.59 17.4 15.04C17.59 14.48 17.59 14.01 17.53 13.91C17.48 13.81 17.32 13.75 17.06 13.62C16.8 13.49 15.53 12.86 15.3 12.77C15.06 12.68 14.89 12.64 14.72 12.89C14.55 13.14 14.07 13.72 13.92 13.88C13.78 14.05 13.63 14.07 13.37 13.94C13.11 13.81 12.28 13.54 11.3 12.67C10.54 11.99 10.02 11.15 9.87 10.89C9.72 10.63 9.85 10.5 9.98 10.37C10.1 10.25 10.24 10.07 10.37 9.92C10.5 9.77 10.55 9.66 10.63 9.49C10.72 9.32 10.67 9.18 10.6 9.05C10.54 8.92 10.02 7.64 9.8 7.13C9.59 6.63 9.38 6.69 9.21 6.69L8.89 6.69C8.71 6.69 8.44 6.75 8.23 6.99" />
-    </svg>
-  );
-}
 
 export default function GlobalSupportSection() {
   const [copiedEmail, setCopiedEmail] = useState(false);
 
-  // 1. WhatsApp Configuration
-  const rawWhatsApp = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER?.trim() || '13479214785';
-  const whatsappNumber = rawWhatsApp.replace(/\D/g, '') || '13479214785';
-  const whatsappMessage = 'Hello TransGlobe-Logistics Support, I would like to connect with a live operations coordinator regarding international freight services.';
-  const whatsappUrl = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(whatsappMessage)}`;
-
-  // 2. Smartsupp Live Chat Trigger
+  // 1. Smartsupp Live Chat Trigger
   const handleOpenSmartsupp = () => {
     if (typeof window !== 'undefined' && (window as any).smartsupp) {
       try {
@@ -53,8 +26,11 @@ export default function GlobalSupportSection() {
       }
     }
 
-    // Graceful fallback: If Smartsupp is not yet loaded, redirect to WhatsApp or contact desk
-    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+    // Graceful fallback: open direct operations email if chat loader is blocked/initializing
+    if (typeof window !== 'undefined') {
+      window.location.href =
+        'mailto:operations@transglobe-logistics.com?subject=TransGlobe-Logistics%20Live%20Support';
+    }
   };
 
   // 3. Copy Email to Clipboard
@@ -100,8 +76,8 @@ export default function GlobalSupportSection() {
           </p>
         </div>
 
-        {/* 3 Active Support Channels Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8 items-stretch">
+        {/* 2 Active Support Channels Grid (Smartsupp Live Chat & Operations Email) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8 items-stretch">
           
           {/* Card 1: Live Chat Support (Smartsupp) */}
           <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-xl border border-slate-100 flex flex-col justify-between group hover:border-blue-300 hover:shadow-2xl hover:shadow-blue-900/10 transition-all duration-300">
@@ -142,47 +118,7 @@ export default function GlobalSupportSection() {
             </div>
           </div>
 
-          {/* Card 2: WhatsApp Instant Desk */}
-          <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-xl border border-slate-100 flex flex-col justify-between group hover:border-emerald-300 hover:shadow-2xl hover:shadow-emerald-950/10 transition-all duration-300">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="w-12 h-12 rounded-xl bg-emerald-50 text-[#25D366] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                  <WhatsAppIcon className="w-6 h-6 fill-[#25D366]" />
-                </div>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  Active Channel
-                </span>
-              </div>
-
-              <div>
-                <h3 className="font-display font-bold text-xl text-slate-900">WhatsApp Instant Desk</h3>
-                <p className="text-xs font-mono font-semibold text-emerald-600 mt-0.5">+1 (347) 921-4785</p>
-              </div>
-
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Connect via mobile or desktop WhatsApp. Transmit bills of lading, packing manifests, and urgent cargo status requests with zero latency.
-              </p>
-            </div>
-
-            <div className="pt-6 mt-6 border-t border-slate-100 space-y-3">
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#25D366] hover:bg-[#20BD5A] text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-emerald-500/20 transition-all transform hover:-translate-y-0.5 active:translate-y-0"
-              >
-                <span>Chat on WhatsApp</span>
-                <ExternalLink className="w-4 h-4" />
-              </a>
-              <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                <span>End-to-end encrypted dispatch line</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 3: Direct Operations Email */}
+          {/* Card 2: Direct Operations Email */}
           <div className="bg-white rounded-2xl p-6 sm:p-8 shadow-xl border border-slate-100 flex flex-col justify-between group hover:border-blue-300 hover:shadow-2xl hover:shadow-blue-900/10 transition-all duration-300">
             <div className="space-y-4">
               <div className="flex items-center justify-between">

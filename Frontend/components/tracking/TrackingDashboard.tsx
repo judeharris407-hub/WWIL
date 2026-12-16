@@ -32,7 +32,7 @@ import { downloadShipmentManifestPdf } from '@/utils/manifestPdf';
 const LiveMap = dynamic(() => import('@/components/tracking/LiveMap'), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-[320px] sm:h-[420px] lg:h-[500px] rounded-2xl bg-slate-900 flex flex-col items-center justify-center text-white space-y-3">
+    <div className="w-full h-[270px] sm:h-[420px] lg:h-[500px] rounded-2xl bg-slate-900 flex flex-col items-center justify-center text-white space-y-3">
       <div className="w-10 h-10 border-4 border-[#2563EB] border-t-transparent rounded-full animate-spin"></div>
       <p className="text-xs sm:text-sm font-semibold tracking-wide text-slate-300">Initializing Live Leaflet Satellite Telemetry...</p>
     </div>
@@ -466,7 +466,7 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
                 <h5 className="font-bold text-slate-800 text-xs mb-1">Live Operations Support</h5>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  Contact central dispatch via WhatsApp, live chat, or email at operations@transglobe-logistics.com.
+                  Contact central dispatch via live chat or email at operations@transglobe-logistics.com.
                 </p>
               </div>
             </div>
