@@ -110,6 +110,14 @@ router.get('/:trackingNumber', async (req, res) => {
         vessel_or_flight: parcel.vessel_or_flight,
         weight_kg: parcel.weight_kg,
         volume_cbm: parcel.volume_cbm,
+        pieces: parcel.pieces,
+        payment_mode: parcel.payment_mode,
+        total_freight:
+          parcel.total_freight !== null && parcel.total_freight !== undefined
+            ? parseFloat(parcel.total_freight)
+            : null,
+        currency: parcel.currency || 'USD',
+        remarks: parcel.remarks,
         progress_percent: parcel.progress_percent,
         sender_phone: parcel.sender_phone,
         recipient_phone: parcel.recipient_phone,

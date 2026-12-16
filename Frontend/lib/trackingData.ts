@@ -41,6 +41,8 @@ export interface Shipment {
   volumeCbm?: string;
   volumetricWeight?: string;
   paymentMode?: string;
+  totalFreight?: number | null;
+  currency?: string;
   remarks?: string;
   packages?: PackageItem[];
   origin: {
@@ -475,6 +477,14 @@ export function transformBackendParcelToShipment(parcel: any): Shipment {
   const originAddressStr = parcel.origin_address || parcel.originAddress || 'Origin Terminal';
   const destAddressStr = parcel.destination_address || parcel.destinationAddress || 'Destination Terminal';
 
+  const rawTotalFreight = parcel.total_freight ?? parcel.totalFreight ?? parcel.amount;
+  const parsedTotalFreight =
+    rawTotalFreight !== undefined && rawTotalFreight !== null && String(rawTotalFreight).trim() !== ''
+      ? Number(String(rawTotalFreight).replace(/[^0-9.-]/g, ''))
+      : NaN;
+  const resolvedTotalFreight = Number.isFinite(parsedTotalFreight) ? parsedTotalFreight : null;
+  const resolvedCurrency = (parcel.currency || 'USD').toString().trim().toUpperCase();
+
   return {
     id: parcel.tracking_number || parcel.trackingNumber,
     dbId: parcel.id,
@@ -499,6 +509,8 @@ export function transformBackendParcelToShipment(parcel: any): Shipment {
     volumeCbm: formattedVolume,
     volumetricWeight: parcel.volumetric_weight || parcel.volumetricWeight || undefined,
     paymentMode: parcel.payment_mode || parcel.paymentMode || parcel.payment_method || parcel.freight_terms || parcel.incoterms || undefined,
+    totalFreight: resolvedTotalFreight,
+    currency: resolvedCurrency,
     remarks: parcel.remarks || parcel.comments || parcel.special_instructions || parcel.notes || undefined,
     packages,
     origin: {
@@ -528,7 +540,9 @@ export function transformBackendParcelToShipment(parcel: any): Shipment {
     departedAt: formattedDeparture,
     departure_at: parcel.departure_at || parcel.departureAt || parcel.created_at,
     eta_at: parcel.eta_at || parcel.etaAt || undefined,
-    pieces: parcel.pieces ? String(parcel.pieces) : (parcel.quantity ? `${parcel.quantity} Units` : '—'),
+    pieces: parcel.pieces && String(parcel.pieces).trim() !== ''
+      ? String(parcel.pieces).trim()
+      : (parcel.quantity ? `${parcel.quantity} Units` : '—'),
     weight: formattedWeight,
     serviceLevel: parcel.service_level || parcel.serviceLevel || (type === 'Air' ? 'Guaranteed Priority Air Freight' : type === 'Ocean' ? 'Guaranteed Ocean Liner FCL' : 'Dedicated Interstate Linehaul'),
     routeCoordinates,

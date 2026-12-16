@@ -1,5 +1,16 @@
 import { jsPDF } from 'jspdf';
-import { Shipment } from '@/lib/trackingData';
+import { Checkpoint, Shipment } from '@/lib/trackingData';
+
+type RGB = [number, number, number];
+
+const NAVY: RGB = [15, 23, 42]; // #0F172A
+const COBALT: RGB = [37, 99, 235]; // #2563EB
+const SLATE_700: RGB = [51, 65, 85];
+const SLATE_500: RGB = [100, 116, 139];
+const SLATE_200: RGB = [226, 232, 240];
+const SLATE_100: RGB = [241, 245, 249];
+const SLATE_50: RGB = [248, 250, 252];
+const WHITE: RGB = [255, 255, 255];
 
 function safeText(val: string | number | null | undefined): string {
   if (val === null || val === undefined) return '—';
@@ -8,6 +19,21 @@ function safeText(val: string | number | null | undefined): string {
 }
 
 function formatDate(raw?: string, fallback?: string): string {
+  if (raw) {
+    const d = new Date(raw);
+    if (!isNaN(d.getTime())) {
+      return d.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
+    }
+  }
+  return safeText(fallback);
+}
+
+function formatTimestamp(raw?: string, fallback?: string): string {
   if (raw) {
     const d = new Date(raw);
     if (!isNaN(d.getTime())) {
@@ -23,544 +49,559 @@ function formatDate(raw?: string, fallback?: string): string {
   return safeText(fallback);
 }
 
+function formatFreightAmount(amount?: number | null, currency?: string): string {
+  if (amount === null || amount === undefined || !Number.isFinite(Number(amount))) {
+    return '—';
+  }
+  const num = Number(amount);
+  const curr = (currency || 'USD').trim().toUpperCase() || 'USD';
+  try {
+    return `${new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: curr,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(num)} ${curr}`;
+  } catch {
+    return `${curr} ${num.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+}
+
+function getStatusColors(status: string): { bg: RGB; text: RGB; border: RGB } {
+  const s = status.toLowerCase();
+  if (s.includes('delivered')) {
+    return { bg: [220, 252, 231], text: [21, 128, 61], border: [134, 239, 172] };
+  }
+  if (s.includes('hold') || s.includes('customs') || s.includes('exception')) {
+    return { bg: [254, 243, 199], text: [180, 83, 9], border: [253, 230, 138] };
+  }
+  if (s.includes('transit') || s.includes('delivery')) {
+    return { bg: [219, 234, 254], text: [29, 78, 216], border: [147, 197, 253] };
+  }
+  return { bg: [241, 245, 249], text: [51, 65, 85], border: [203, 213, 225] };
+}
+
+function getLatestCheckpoint(shipment: Shipment): Checkpoint | null {
+  const list = Array.isArray(shipment.checkpoints) ? shipment.checkpoints : [];
+  if (list.length === 0) return null;
+
+  let best: Checkpoint = list[list.length - 1];
+  let bestTime = -Infinity;
+
+  for (const cp of list) {
+    const parsed = cp.time ? Date.parse(cp.time) : NaN;
+    if (!isNaN(parsed) && parsed >= bestTime) {
+      bestTime = parsed;
+      best = cp;
+    }
+  }
+  return best;
+}
+
 /**
- * Generates and downloads an official TransGlobe-Logistics PDF consignment manifest.
+ * Draws a crisp deterministic Code-128-style vector barcode block inside the receipt header.
+ */
+function drawTrackingBarcode(
+  doc: jsPDF,
+  trackingId: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number
+) {
+  const cleanId = (trackingId || 'TGL-MANIFEST').toUpperCase();
+  const barZoneX = x + 3;
+  const barZoneW = width - 6;
+  const barY = y + 2.5;
+  const barH = height - 8.5;
+
+  // White barcode card frame
+  doc.setFillColor(...WHITE);
+  doc.setDrawColor(...SLATE_200);
+  doc.setLineWidth(0.3);
+  doc.roundedRect(x, y, width, height, 1.5, 1.5, 'FD');
+
+  // Generate deterministic pattern: start guard + character weights + end guard
+  const units: number[] = [2, 1, 1, 2, 1]; // start guard
+  for (let i = 0; i < cleanId.length; i++) {
+    const code = cleanId.charCodeAt(i);
+    units.push(1 + (code % 3));
+    units.push(1 + ((code >> 2) % 2));
+    units.push(1 + ((code >> 4) % 3));
+    units.push(1 + ((code >> 6) % 2));
+  }
+  units.push(2, 1, 1, 1, 2); // stop guard
+
+  const totalUnits = units.reduce((acc, u) => acc + u, 0);
+  const unitW = barZoneW / totalUnits;
+
+  let cursorX = barZoneX;
+  doc.setFillColor(...NAVY);
+  units.forEach((u, idx) => {
+    const w = u * unitW;
+    if (idx % 2 === 0) {
+      doc.rect(cursorX, barY, Math.max(w, 0.25), barH, 'F');
+    }
+    cursorX += w;
+  });
+
+  // Human-readable tracking code centered underneath bars
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...NAVY);
+  doc.text(cleanId, x + width / 2, y + height - 2, { align: 'center' });
+}
+
+/**
+ * Generates and downloads an official TransGlobe-Logistics Logistic Freight Delivery-style
+ * consignment receipt/manifest PDF (non-map layout, latest status only).
  * Returns the downloaded filename.
  */
 export function downloadShipmentManifestPdf(shipment: Shipment): string {
-  const doc = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: 'a4',
-  });
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth(); // 210mm
+  const pageHeight = doc.internal.pageSize.getHeight(); // 297mm
+  const margin = 13;
+  const contentWidth = pageWidth - margin * 2; // 184mm
+  const bottomLimit = pageHeight - 16;
 
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 14;
-  const contentWidth = pageWidth - margin * 2;
-  const bottomLimit = pageHeight - 18;
+  let y = 12;
 
-  // Brand palette (Navy #0F172A, Cobalt #2563EB, Slate)
-  const NAVY: [number, number, number] = [15, 23, 42];
-  const BLUE: [number, number, number] = [37, 99, 235];
-  const SLATE_900: [number, number, number] = [15, 23, 42];
-  const SLATE_600: [number, number, number] = [71, 85, 105];
-  const SLATE_400: [number, number, number] = [148, 163, 184];
-  const SLATE_200: [number, number, number] = [226, 232, 240];
-  const SLATE_50: [number, number, number] = [248, 250, 252];
-  const WHITE: [number, number, number] = [255, 255, 255];
-
-  let y = 0;
-
-  const ensureSpace = (neededHeight: number) => {
-    if (y + neededHeight > bottomLimit) {
+  const ensureSpace = (neededMm: number) => {
+    if (y + neededMm > bottomLimit) {
       doc.addPage();
-      y = margin + 4;
+      y = 14;
     }
   };
 
-  const drawSectionHeading = (title: string) => {
-    ensureSpace(12);
-    doc.setFillColor(...BLUE);
-    doc.rect(margin, y, 2.5, 5.5, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.setTextColor(...SLATE_900);
-    doc.text(title.toUpperCase(), margin + 5, y + 4.3);
-    y += 8.5;
-  };
-
-  // ===========================================================================
-  // 1. HEADER BANNER
-  // ===========================================================================
+  // =========================================================================
+  // 1. HEADER & DETERMINISTIC BARCODE BLOCK
+  // =========================================================================
+  const headerH = 26;
   doc.setFillColor(...NAVY);
-  doc.rect(0, 0, pageWidth, 34, 'F');
-  doc.setFillColor(...BLUE);
-  doc.rect(0, 0, pageWidth, 2.5, 'F');
+  doc.roundedRect(margin, y, contentWidth, headerH, 2.5, 2.5, 'F');
 
+  // Brand mark square
+  doc.setFillColor(...COBALT);
+  doc.roundedRect(margin + 4.5, y + 4.5, 9, 9, 1.5, 1.5, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
+  doc.setFontSize(8.5);
   doc.setTextColor(...WHITE);
-  doc.text('TRANSGLOBE-LOGISTICS', margin, 14);
+  doc.text('TG', margin + 9, y + 10.2, { align: 'center' });
+
+  // Company Title
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13.5);
+  doc.setTextColor(...WHITE);
+  doc.text('TRANSGLOBE-LOGISTICS', margin + 16, y + 9.2);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(203, 213, 225);
-  doc.text('OFFICIAL INTERNATIONAL WAYBILL & CONSIGNMENT MANIFEST', margin, 20);
+  doc.setFontSize(7.8);
+  doc.setTextColor(191, 219, 254);
+  doc.text('OFFICIAL FREIGHT RECEIPT & CONSIGNMENT WAYBILL', margin + 16, y + 14.2);
+
+  doc.setFontSize(7);
+  doc.setTextColor(148, 163, 184);
   doc.text(
-    `Generated: ${new Date().toLocaleString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })}`,
-    margin,
-    26.5
+    `Issued: ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}  |  operations@transglobe-logistics.com`,
+    margin + 4.5,
+    y + 21.8
   );
 
-  // Tracking Number Box on Right of Header
-  const badgeW = 62;
-  const badgeH = 18;
-  const badgeX = pageWidth - margin - badgeW;
-  const badgeY = 8;
-  doc.setFillColor(30, 41, 59);
-  doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 2, 2, 'F');
-  doc.setDrawColor(...BLUE);
-  doc.setLineWidth(0.4);
-  doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 2, 2, 'S');
+  // Barcode Block inside right side of header
+  const barcodeW = 54;
+  const barcodeH = 19;
+  drawTrackingBarcode(
+    doc,
+    shipment.id,
+    margin + contentWidth - barcodeW - 4,
+    y + 3.5,
+    barcodeW,
+    barcodeH
+  );
+
+  y += headerH + 3.5;
+
+  // =========================================================================
+  // 2. CURRENT STATUS BANNER
+  // =========================================================================
+  const statusPalette = getStatusColors(shipment.status);
+  const bannerH = 11;
+  doc.setFillColor(...SLATE_50);
+  doc.setDrawColor(...SLATE_200);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(margin, y, contentWidth, bannerH, 1.8, 1.8, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.setTextColor(...SLATE_500);
+  doc.text('WAYBILL / TRACKING NO:', margin + 4, y + 6.8);
+
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...NAVY);
+  doc.text(safeText(shipment.id), margin + 43, y + 6.9);
+
+  // Right status pill
+  const statusUpper = safeText(shipment.status).toUpperCase();
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.8);
+  const pillTextW = doc.getTextWidth(statusUpper);
+  const pillW = Math.max(32, pillTextW + 10);
+  const pillX = margin + contentWidth - pillW - 3.5;
+  doc.setFillColor(...statusPalette.bg);
+  doc.setDrawColor(...statusPalette.border);
+  doc.roundedRect(pillX, y + 2, pillW, 7, 1.5, 1.5, 'FD');
+  doc.setTextColor(...statusPalette.text);
+  doc.text(statusUpper, pillX + pillW / 2, y + 6.6, { align: 'center' });
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
-  doc.setTextColor(147, 197, 253);
-  doc.text('TRACKING NUMBER', badgeX + 4, badgeY + 5.5);
+  doc.setTextColor(...SLATE_500);
+  doc.text('CURRENT STATUS:', pillX - 3, y + 6.8, { align: 'right' });
 
-  doc.setFont('courier', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(...WHITE);
-  doc.text(safeText(shipment.id), badgeX + 4, badgeY + 12.5);
+  y += bannerH + 4.5;
 
-  y = 41;
+  // =========================================================================
+  // 3. SIDE-BY-SIDE SHIPPER & RECEIVER INFORMATION
+  // =========================================================================
+  const colGap = 4.5;
+  const colW = (contentWidth - colGap) / 2;
 
-  // ===========================================================================
-  // 2. STATUS & MODE SUMMARY STRIP
-  // ===========================================================================
-  doc.setFillColor(...SLATE_50);
-  doc.setDrawColor(...SLATE_200);
-  doc.setLineWidth(0.3);
-  doc.roundedRect(margin, y, contentWidth, 15, 2, 2, 'FD');
-
-  const summaryCols = [
-    { label: 'STATUS', value: safeText(shipment.status) },
-    { label: 'SHIPMENT MODE', value: safeText(shipment.transportMode || shipment.type) },
-    { label: 'SERVICE LEVEL', value: safeText(shipment.serviceLevel) },
-    { label: 'EXPECTED ETA', value: safeText(shipment.eta) },
+  type CardRow = { label: string; value: string };
+  const shipperRows: CardRow[] = [
+    { label: 'Name / Contact', value: safeText(shipment.senderName) },
+    ...(shipment.senderCompany ? [{ label: 'Company', value: safeText(shipment.senderCompany) }] : []),
+    { label: 'Address / Hub', value: safeText(shipment.senderAddress || shipment.origin.name) },
+    { label: 'Phone', value: safeText(shipment.senderPhone) },
+    { label: 'Email', value: safeText(shipment.senderEmail) },
   ];
-  const colW = contentWidth / summaryCols.length;
-  summaryCols.forEach((col, i) => {
-    const cx = margin + i * colW + 3.5;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.8);
-    doc.setTextColor(...SLATE_400);
-    doc.text(col.label, cx, y + 5.2);
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(...(i === 0 ? BLUE : SLATE_900));
-    const lines = doc.splitTextToSize(col.value, colW - 6);
-    doc.text(lines[0] || '—', cx, y + 11);
-  });
+  const receiverRows: CardRow[] = [
+    { label: 'Name / Contact', value: safeText(shipment.receiverName) },
+    ...(shipment.receiverCompany ? [{ label: 'Company', value: safeText(shipment.receiverCompany) }] : []),
+    { label: 'Address / Hub', value: safeText(shipment.receiverAddress || shipment.destination.name) },
+    { label: 'Phone', value: safeText(shipment.recipientPhone) },
+    { label: 'Email', value: safeText(shipment.recipientEmail) },
+  ];
 
-  y += 21;
-
-  // ===========================================================================
-  // 3. SHIPPER & RECEIVER INFORMATION (2 COLUMNS)
-  // ===========================================================================
-  drawSectionHeading('Shipper & Receiver Information');
-
-  const boxGap = 6;
-  const boxW = (contentWidth - boxGap) / 2;
-
-  const shipperLines = [
-    ['Name', safeText(shipment.senderName)],
-    ['Company', safeText(shipment.senderCompany)],
-    ['Address', safeText(shipment.senderAddress || shipment.origin.name)],
-    ['Phone', safeText(shipment.senderPhone)],
-    ['Email', safeText(shipment.senderEmail)],
-  ] as const;
-
-  const receiverLines = [
-    ['Name', safeText(shipment.receiverName)],
-    ['Company', safeText(shipment.receiverCompany)],
-    ['Address', safeText(shipment.receiverAddress || shipment.destination.name)],
-    ['Phone', safeText(shipment.recipientPhone)],
-    ['Email', safeText(shipment.recipientEmail)],
-  ] as const;
-
-  const measurePartyBox = (rows: readonly (readonly [string, string])[]) => {
-    let h = 10;
-    rows.forEach(([, val]) => {
-      const wrapped = doc.splitTextToSize(val, boxW - 26);
-      h += Math.max(1, wrapped.length) * 4 + 1.5;
+  const measurePartyCard = (rows: CardRow[]): { totalH: number; measured: Array<{ label: string; lines: string[]; rowH: number }> } => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    const valW = colW - 8;
+    let totalH = 10.5;
+    const measured = rows.map((r) => {
+      const lines = doc.splitTextToSize(r.value, valW) as string[];
+      const rowH = 3.6 + lines.length * 3.7 + 1.4;
+      totalH += rowH;
+      return { label: r.label, lines, rowH };
     });
-    return h + 3;
+    return { totalH: totalH + 2, measured };
   };
 
-  const partyBoxHeight = Math.max(measurePartyBox(shipperLines), measurePartyBox(receiverLines));
-  ensureSpace(partyBoxHeight + 4);
+  const shipperMetrics = measurePartyCard(shipperRows);
+  const receiverMetrics = measurePartyCard(receiverRows);
+  const partyCardH = Math.max(shipperMetrics.totalH, receiverMetrics.totalH, 42);
 
-  const drawPartyBox = (
+  ensureSpace(partyCardH + 4);
+
+  const renderPartyCard = (
     x: number,
-    headerTitle: string,
-    rows: readonly (readonly [string, string])[]
+    title: string,
+    accent: RGB,
+    measured: Array<{ label: string; lines: string[]; rowH: number }>
   ) => {
     doc.setFillColor(...WHITE);
     doc.setDrawColor(...SLATE_200);
-    doc.roundedRect(x, y, boxW, partyBoxHeight, 2, 2, 'FD');
+    doc.setLineWidth(0.35);
+    doc.roundedRect(x, y, colW, partyCardH, 2, 2, 'FD');
 
-    doc.setFillColor(...NAVY);
-    doc.rect(x, y, boxW, 7.5, 'F');
+    // Card top header strip
+    doc.setFillColor(...SLATE_100);
+    doc.roundedRect(x, y, colW, 7.5, 2, 2, 'F');
+    doc.rect(x, y + 5.5, colW, 2, 'F');
+    doc.setFillColor(...accent);
+    doc.rect(x, y, 2.2, 7.5, 'F');
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
-    doc.setTextColor(...WHITE);
-    doc.text(headerTitle, x + 3.5, y + 5);
+    doc.setTextColor(...NAVY);
+    doc.text(title, x + 5, y + 5.1);
 
-    let ry = y + 12.5;
-    rows.forEach(([label, val]) => {
+    let ry = y + 11.2;
+    measured.forEach((row) => {
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
-      doc.setTextColor(...SLATE_600);
-      doc.text(`${label}:`, x + 3.5, ry);
+      doc.setFontSize(6.6);
+      doc.setTextColor(...SLATE_500);
+      doc.text(row.label.toUpperCase(), x + 4, ry);
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(...SLATE_900);
-      const wrapped = doc.splitTextToSize(val, boxW - 26);
-      doc.text(wrapped, x + 22, ry);
-      ry += Math.max(1, wrapped.length) * 4 + 1.5;
+      doc.setFontSize(8.2);
+      doc.setTextColor(...NAVY);
+      doc.text(row.lines, x + 4, ry + 3.6);
+      ry += row.rowH;
     });
   };
 
-  drawPartyBox(margin, 'SHIPPER / CONSIGNOR', shipperLines);
-  drawPartyBox(margin + boxW + boxGap, 'RECEIVER / CONSIGNEE', receiverLines);
-  y += partyBoxHeight + 7;
+  renderPartyCard(margin, 'SHIPPER INFORMATION', NAVY, shipperMetrics.measured);
+  renderPartyCard(margin + colW + colGap, 'RECEIVER INFORMATION', COBALT, receiverMetrics.measured);
 
-  // ===========================================================================
-  // 4. SHIPMENT & ROUTING SPECIFICATIONS
-  // ===========================================================================
-  drawSectionHeading('Shipment & Routing Specifications');
+  y += partyCardH + 4.5;
 
-  const departureStr = formatDate(shipment.departure_at, shipment.departedAt);
-  const etaStr = shipment.eta_at
-    ? `${safeText(shipment.eta)} (${formatDate(shipment.eta_at)})`
-    : safeText(shipment.eta);
-  const volInfo = [
-    shipment.dimensions ? `Dims: ${shipment.dimensions}` : null,
-    shipment.volumeCbm ? `Vol: ${shipment.volumeCbm}` : null,
-    shipment.volumetricWeight ? `Vol.Wt: ${shipment.volumetricWeight}` : null,
-  ]
-    .filter(Boolean)
-    .join(' | ');
+  // =========================================================================
+  // 4. SHIPMENT & PAYMENT DETAILS (STRUCTURED ALIGNED GRID)
+  // =========================================================================
+  const resolvedMode = safeText(shipment.transportMode || `${shipment.type} Freight`);
+  const resolvedPieces =
+    shipment.pieces && shipment.pieces !== '—'
+      ? safeText(shipment.pieces)
+      : safeText(shipment.quantity);
+  const resolvedPickup = shipment.departure_at
+    ? formatDate(shipment.departure_at, shipment.departedAt)
+    : safeText(shipment.departedAt);
+  const resolvedExpectedDelivery =
+    shipment.eta && shipment.eta !== 'Pending Schedule'
+      ? safeText(shipment.eta)
+      : shipment.eta_at
+      ? formatDate(shipment.eta_at, '—')
+      : '—';
+  const resolvedFreightFormatted = formatFreightAmount(shipment.totalFreight, shipment.currency);
 
-  const specRows: [string, string, string, string][] = [
-    [
-      'Origin Terminal',
-      `${safeText(shipment.origin.name)} (${shipment.origin.portCode})`,
-      'Destination Port',
-      `${safeText(shipment.destination.name)} (${shipment.destination.portCode})`,
-    ],
-    [
-      'Carrier',
-      safeText(shipment.carrier),
-      'Conveyance / Ref No.',
-      shipment.referenceNo
-        ? `${shipment.referenceNo} (${safeText(shipment.conveyance)})`
-        : safeText(shipment.conveyance),
-    ],
-    [
-      'Pickup / Departure',
-      departureStr,
-      'Expected Delivery / ETA',
-      etaStr,
-    ],
-    [
-      'Weight',
-      safeText(shipment.weight),
-      'Quantity / Pieces',
-      safeText(shipment.quantity ?? shipment.pieces),
-    ],
-    [
-      'Dimensions / Vol.',
-      volInfo || '—',
-      'Payment Mode',
-      safeText(shipment.paymentMode),
-    ],
-    [
-      'Current Waypoint',
-      safeText(shipment.currentLocation.name),
-      'Last Telemetry Sync',
-      safeText(shipment.lastUpdated),
-    ],
+  const detailFields: Array<{ label: string; value: string; highlight?: boolean }> = [
+    { label: 'Origin Terminal / Port', value: safeText(shipment.origin.name) },
+    { label: 'Destination Terminal / Port', value: safeText(shipment.destination.name) },
+    { label: 'Carrier Network', value: safeText(shipment.carrier) },
+    { label: 'Flight / Vessel / Truck ID', value: safeText(shipment.conveyance) },
+    { label: 'Transport Mode', value: resolvedMode },
+    { label: 'Service Level', value: safeText(shipment.serviceLevel) },
+    { label: 'Total Weight', value: safeText(shipment.weight) },
+    { label: 'Quantity / Pieces', value: resolvedPieces },
+    { label: 'Payment Mode', value: safeText(shipment.paymentMode) },
+    { label: 'Total Freight / Amount', value: resolvedFreightFormatted, highlight: shipment.totalFreight != null },
+    { label: 'Pickup / Departure Date', value: resolvedPickup },
+    { label: 'Expected Delivery Date', value: resolvedExpectedDelivery },
   ];
 
-  const halfW = contentWidth / 2;
-  specRows.forEach(([l1, v1, l2, v2], idx) => {
-    const leftLines = doc.splitTextToSize(v1, halfW - 36);
-    const rightLines = doc.splitTextToSize(v2, halfW - 36);
-    const rowH = Math.max(leftLines.length, rightLines.length) * 4 + 4;
-    ensureSpace(rowH);
+  const gridCols = 3;
+  const cellW = contentWidth / gridCols;
+  const rowPairs: Array<{
+    items: Array<{ label: string; lines: string[]; highlight?: boolean }>;
+    height: number;
+  }> = [];
 
-    if (idx % 2 === 0) {
-      doc.setFillColor(...SLATE_50);
-      doc.rect(margin, y, contentWidth, rowH, 'F');
-    }
-    doc.setDrawColor(...SLATE_200);
-    doc.line(margin, y + rowH, margin + contentWidth, y + rowH);
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(...SLATE_600);
-    doc.text(l1, margin + 2.5, y + 4.5);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...SLATE_900);
-    doc.text(leftLines, margin + 33, y + 4.5);
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(...SLATE_600);
-    doc.text(l2, margin + halfW + 2.5, y + 4.5);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...SLATE_900);
-    doc.text(rightLines, margin + halfW + 33, y + 4.5);
-
-    y += rowH;
-  });
-
-  // Cargo Description & Remarks full-width rows
-  const fullWidthNotes: [string, string][] = [
-    ['Cargo / Product Description', safeText(shipment.description)],
-    ['Remarks / Comments', safeText(shipment.remarks)],
-  ];
-  fullWidthNotes.forEach(([label, value]) => {
-    const valLines = doc.splitTextToSize(value, contentWidth - 48);
-    const rowH = Math.max(1, valLines.length) * 4 + 4.5;
-    ensureSpace(rowH);
-    doc.setDrawColor(...SLATE_200);
-    doc.line(margin, y + rowH, margin + contentWidth, y + rowH);
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(...SLATE_600);
-    doc.text(label, margin + 2.5, y + 4.5);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...SLATE_900);
-    doc.text(valLines, margin + 45, y + 4.5);
-    y += rowH;
-  });
-
-  y += 7;
-
-  // ===========================================================================
-  // 5. PACKAGE / CARGO BREAKDOWN
-  // ===========================================================================
-  drawSectionHeading('Package & Cargo Breakdown');
-
-  const packageRows =
-    shipment.packages && shipment.packages.length > 0
-      ? shipment.packages
-      : [
-          {
-            id: 1,
-            description: shipment.description || `${shipment.type} Freight Consignment`,
-            packageType: shipment.pieces !== '—' ? shipment.pieces : 'Standard Cargo',
-            quantity: shipment.quantity ?? (shipment.pieces !== '—' ? shipment.pieces : '1'),
-            dimensions: shipment.dimensions || shipment.volumeCbm || '—',
-            weight: shipment.weight || '—',
-          },
-        ];
-
-  const pkgColWidths = [10, 66, 32, 22, 28, 24]; // Sum = 182 (pageWidth 210 - 28 = 182)
-  const drawPkgHeader = () => {
-    ensureSpace(12);
-    doc.setFillColor(...NAVY);
-    doc.rect(margin, y, contentWidth, 7.5, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
-    doc.setTextColor(...WHITE);
-    const headers = ['#', 'DESCRIPTION', 'TYPE', 'QTY', 'DIMS / VOL.', 'WEIGHT'];
-    let px = margin;
-    headers.forEach((h, i) => {
-      doc.text(h, px + 2, y + 5);
-      px += pkgColWidths[i];
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
+  for (let i = 0; i < detailFields.length; i += gridCols) {
+    const slice = detailFields.slice(i, i + gridCols);
+    let maxLines = 1;
+    const measuredSlice = slice.map((item) => {
+      const lines = doc.splitTextToSize(item.value, cellW - 7) as string[];
+      if (lines.length > maxLines) maxLines = lines.length;
+      return { label: item.label, lines, highlight: item.highlight };
     });
-    y += 7.5;
-  };
-
-  drawPkgHeader();
-
-  packageRows.forEach((pkg, idx) => {
-    const descLines = doc.splitTextToSize(safeText(pkg.description), pkgColWidths[1] - 4);
-    const rowH = Math.max(1, descLines.length) * 4 + 4;
-    if (y + rowH > bottomLimit) {
-      doc.addPage();
-      y = margin + 4;
-      drawPkgHeader();
-    }
-
-    if (idx % 2 === 1) {
-      doc.setFillColor(...SLATE_50);
-      doc.rect(margin, y, contentWidth, rowH, 'F');
-    }
-    doc.setDrawColor(...SLATE_200);
-    doc.line(margin, y + rowH, margin + contentWidth, y + rowH);
-
-    doc.setFont('courier', 'bold');
-    doc.setFontSize(7.8);
-    doc.setTextColor(...SLATE_600);
-    doc.text(String(idx + 1).padStart(2, '0'), margin + 2, y + 4.8);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...SLATE_900);
-    doc.text(descLines, margin + pkgColWidths[0] + 2, y + 4.8);
-
-    let px = margin + pkgColWidths[0] + pkgColWidths[1];
-    doc.setFontSize(7.8);
-    doc.setTextColor(...SLATE_600);
-    doc.text(
-      doc.splitTextToSize(safeText(pkg.packageType), pkgColWidths[2] - 4)[0] || '—',
-      px + 2,
-      y + 4.8
-    );
-
-    px += pkgColWidths[2];
-    doc.setFont('courier', 'bold');
-    doc.setTextColor(...SLATE_900);
-    doc.text(
-      doc.splitTextToSize(safeText(pkg.quantity), pkgColWidths[3] - 4)[0] || '—',
-      px + 2,
-      y + 4.8
-    );
-
-    px += pkgColWidths[3];
-    doc.setFont('courier', 'normal');
-    doc.setTextColor(...SLATE_600);
-    doc.text(
-      doc.splitTextToSize(safeText(pkg.dimensions || pkg.volume), pkgColWidths[4] - 4)[0] || '—',
-      px + 2,
-      y + 4.8
-    );
-
-    px += pkgColWidths[4];
-    doc.setFont('courier', 'bold');
-    doc.setTextColor(...SLATE_900);
-    doc.text(
-      doc.splitTextToSize(safeText(pkg.weight), pkgColWidths[5] - 4)[0] || '—',
-      px + 2,
-      y + 4.8
-    );
-
-    y += rowH;
-  });
-
-  y += 8;
-
-  // ===========================================================================
-  // 6. RECENT CHECKPOINT HISTORY
-  // ===========================================================================
-  drawSectionHeading('Transit Checkpoint History');
-
-  const checkpoints = shipment.checkpoints || [];
-  if (checkpoints.length === 0) {
-    ensureSpace(8);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...SLATE_600);
-    doc.text('No checkpoint events recorded yet.', margin + 2, y + 4);
-    y += 8;
-  } else {
-    const cpWidths = [36, 36, 44, 66]; // Sum = 182
-    const drawCpHeader = () => {
-      ensureSpace(12);
-      doc.setFillColor(...NAVY);
-      doc.rect(margin, y, contentWidth, 7.5, 'F');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.2);
-      doc.setTextColor(...WHITE);
-      const cpHeaders = ['TIMESTAMP', 'MILESTONE / STATUS', 'LOCATION', 'DETAILS'];
-      let cx = margin;
-      cpHeaders.forEach((h, i) => {
-        doc.text(h, cx + 2, y + 5);
-        cx += cpWidths[i];
-      });
-      y += 7.5;
-    };
-
-    drawCpHeader();
-
-    checkpoints.forEach((cp, idx) => {
-      const timeLines = doc.splitTextToSize(safeText(cp.time), cpWidths[0] - 4);
-      const titleLines = doc.splitTextToSize(safeText(cp.title), cpWidths[1] - 4);
-      const locLines = doc.splitTextToSize(safeText(cp.location), cpWidths[2] - 4);
-      const detailLines = doc.splitTextToSize(safeText(cp.detail), cpWidths[3] - 4);
-      const maxLines = Math.max(
-        timeLines.length,
-        titleLines.length,
-        locLines.length,
-        detailLines.length
-      );
-      const rowH = maxLines * 3.8 + 4;
-
-      if (y + rowH > bottomLimit) {
-        doc.addPage();
-        y = margin + 4;
-        drawCpHeader();
-      }
-
-      if (idx % 2 === 1) {
-        doc.setFillColor(...SLATE_50);
-        doc.rect(margin, y, contentWidth, rowH, 'F');
-      }
-      doc.setDrawColor(...SLATE_200);
-      doc.line(margin, y + rowH, margin + contentWidth, y + rowH);
-
-      let cx = margin;
-      doc.setFont('courier', 'normal');
-      doc.setFontSize(7.2);
-      doc.setTextColor(...SLATE_600);
-      doc.text(timeLines, cx + 2, y + 4.5);
-
-      cx += cpWidths[0];
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.6);
-      doc.setTextColor(...(idx === 0 ? BLUE : SLATE_900));
-      doc.text(titleLines, cx + 2, y + 4.5);
-
-      cx += cpWidths[1];
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.6);
-      doc.setTextColor(...SLATE_900);
-      doc.text(locLines, cx + 2, y + 4.5);
-
-      cx += cpWidths[2];
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.5);
-      doc.setTextColor(...SLATE_600);
-      doc.text(detailLines, cx + 2, y + 4.5);
-
-      y += rowH;
-    });
+    const rowH = Math.max(11.5, 5.2 + maxLines * 3.8 + 2.2);
+    rowPairs.push({ items: measuredSlice, height: rowH });
   }
 
-  // ===========================================================================
-  // 7. FOOTER ON ALL PAGES
-  // ===========================================================================
+  const sectionHeaderH = 7.5;
+  const totalDetailsH =
+    sectionHeaderH + rowPairs.reduce((acc, row) => acc + row.height, 0);
+
+  ensureSpace(totalDetailsH + 4);
+
+  doc.setFillColor(...WHITE);
+  doc.setDrawColor(...SLATE_200);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(margin, y, contentWidth, totalDetailsH, 2, 2, 'FD');
+
+  // Section header
+  doc.setFillColor(...NAVY);
+  doc.roundedRect(margin, y, contentWidth, sectionHeaderH, 2, 2, 'F');
+  doc.rect(margin, y + 5, contentWidth, 2.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
+  doc.setTextColor(...WHITE);
+  doc.text('SHIPMENT & PAYMENT DETAILS', margin + 4, y + 5.1);
+
+  let rowY = y + sectionHeaderH;
+  rowPairs.forEach((row, rIdx) => {
+    if (rIdx % 2 === 1) {
+      doc.setFillColor(...SLATE_50);
+      doc.rect(margin + 0.3, rowY, contentWidth - 0.6, row.height, 'F');
+    }
+    if (rIdx > 0) {
+      doc.setDrawColor(...SLATE_200);
+      doc.setLineWidth(0.2);
+      doc.line(margin, rowY, margin + contentWidth, rowY);
+    }
+
+    row.items.forEach((cell, cIdx) => {
+      const cellX = margin + cIdx * cellW;
+      if (cIdx > 0) {
+        doc.setDrawColor(...SLATE_200);
+        doc.setLineWidth(0.2);
+        doc.line(cellX, rowY, cellX, rowY + row.height);
+      }
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.5);
+      doc.setTextColor(...SLATE_500);
+      doc.text(cell.label.toUpperCase(), cellX + 3.5, rowY + 4.1);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(...(cell.highlight ? COBALT : NAVY));
+      doc.text(cell.lines, cellX + 3.5, rowY + 8.1);
+    });
+
+    rowY += row.height;
+  });
+
+  y += totalDetailsH + 4.5;
+
+  // =========================================================================
+  // 5. CARGO / PACKAGE DESCRIPTION SUMMARY
+  // =========================================================================
+  const extraSpecs: string[] = [];
+  if (shipment.dimensions) extraSpecs.push(`Dimensions: ${shipment.dimensions}`);
+  if (shipment.volumeCbm) extraSpecs.push(`Volume: ${shipment.volumeCbm}`);
+  if (shipment.volumetricWeight) extraSpecs.push(`Volumetric Weight: ${shipment.volumetricWeight}`);
+  if (shipment.referenceNo) extraSpecs.push(`Reference No: ${shipment.referenceNo}`);
+
+  const descriptionBody = safeText(shipment.description);
+  const fullCargoText =
+    extraSpecs.length > 0
+      ? `${descriptionBody}\n${extraSpecs.join('  |  ')}`
+      : descriptionBody;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.3);
+  const cargoLines = doc.splitTextToSize(fullCargoText, contentWidth - 8) as string[];
+  const cargoBoxH = 9.5 + cargoLines.length * 3.9 + 3;
+
+  ensureSpace(cargoBoxH + 4);
+
+  doc.setFillColor(...WHITE);
+  doc.setDrawColor(...SLATE_200);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(margin, y, contentWidth, cargoBoxH, 2, 2, 'FD');
+
+  doc.setFillColor(...SLATE_100);
+  doc.roundedRect(margin, y, contentWidth, 7, 2, 2, 'F');
+  doc.rect(margin, y + 5, contentWidth, 2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.8);
+  doc.setTextColor(...NAVY);
+  doc.text('CARGO & PACKAGE SUMMARY', margin + 4, y + 4.8);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.3);
+  doc.setTextColor(...SLATE_700);
+  doc.text(cargoLines, margin + 4, y + 11.2);
+
+  y += cargoBoxH + 4.5;
+
+  // =========================================================================
+  // 6. CURRENT / LATEST STATUS BLOCK ONLY (NO HISTORICAL CHECKPOINT LOGS)
+  // =========================================================================
+  const latestCp = getLatestCheckpoint(shipment);
+  const latestStatusLabel = safeText(shipment.status || latestCp?.title);
+  const latestTimeLabel = safeText(
+    latestCp?.time || (shipment.lastUpdated ? formatTimestamp(undefined, shipment.lastUpdated) : undefined)
+  );
+  const latestLocationLabel = safeText(
+    shipment.currentLocation?.name || latestCp?.location || shipment.origin.name
+  );
+  const latestRemarksLabel = safeText(
+    shipment.remarks || latestCp?.detail || `Shipment currently recorded as ${latestStatusLabel}.`
+  );
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  const remarksLines = doc.splitTextToSize(latestRemarksLabel, contentWidth - 10) as string[];
+  const locLines = doc.splitTextToSize(latestLocationLabel, contentWidth / 2 - 8) as string[];
+  const topRowH = Math.max(10, 4 + locLines.length * 3.8);
+  const latestCardH = 8 + topRowH + 5 + remarksLines.length * 3.9 + 4;
+
+  ensureSpace(latestCardH + 4);
+
+  doc.setFillColor(...SLATE_50);
+  doc.setDrawColor(...COBALT);
+  doc.setLineWidth(0.45);
+  doc.roundedRect(margin, y, contentWidth, latestCardH, 2, 2, 'FD');
+
+  // Header bar for Latest Status
+  doc.setFillColor(...COBALT);
+  doc.roundedRect(margin, y, contentWidth, 7.2, 2, 2, 'F');
+  doc.rect(margin, y + 5, contentWidth, 2.2, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(...WHITE);
+  doc.text('CURRENT / LATEST SHIPMENT STATUS', margin + 4, y + 4.9);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.text(`Updated: ${latestTimeLabel}`, margin + contentWidth - 4, y + 4.9, { align: 'right' });
+
+  const innerY = y + 11.2;
+  // Status & Location side-by-side inside latest status card
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.5);
+  doc.setTextColor(...SLATE_500);
+  doc.text('LATEST STATUS', margin + 4.5, innerY);
+  doc.text('CURRENT LOCATION', margin + contentWidth / 2, innerY);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...statusPalette.text);
+  doc.text(latestStatusLabel, margin + 4.5, innerY + 4.3);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.4);
+  doc.setTextColor(...NAVY);
+  doc.text(locLines, margin + contentWidth / 2, innerY + 4.3);
+
+  const remY = innerY + topRowH + 2;
+  doc.setDrawColor(...SLATE_200);
+  doc.setLineWidth(0.2);
+  doc.line(margin + 4, remY - 2.5, margin + contentWidth - 4, remY - 2.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.5);
+  doc.setTextColor(...SLATE_500);
+  doc.text('LATEST REMARKS / DISPATCH NOTE', margin + 4.5, remY + 1);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(...SLATE_700);
+  doc.text(remarksLines, margin + 4.5, remY + 4.8);
+
+  // =========================================================================
+  // 7. FOOTER (ALL PAGES)
+  // =========================================================================
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
     doc.setDrawColor(...SLATE_200);
+    doc.setLineWidth(0.25);
     doc.line(margin, pageHeight - 13, pageWidth - margin, pageHeight - 13);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(...SLATE_400);
+    doc.setFontSize(7.2);
+    doc.setTextColor(...SLATE_500);
     doc.text(
-      'TransGlobe-Logistics Global Operations · Verified Electronic Consignment Manifest',
+      `TransGlobe-Logistics Electronic Freight Receipt  •  Tracking ID: ${shipment.id}`,
       margin,
-      pageHeight - 8
+      pageHeight - 8.5
     );
-    doc.text(`Page ${p} of ${totalPages}`, pageWidth - margin, pageHeight - 8, {
-      align: 'right',
-    });
+    doc.text(`Page ${p} of ${totalPages}`, pageWidth - margin, pageHeight - 8.5, { align: 'right' });
   }
 
-  const sanitizedId = (shipment.id || 'SHIPMENT').replace(/[^A-Za-z0-9_-]/g, '_');
-  const filename = `TransGlobe-Manifest-${sanitizedId}.pdf`;
-  doc.save(filename);
-  return filename;
+  const safeTracking = shipment.id.replace(/[^A-Za-z0-9_-]/g, '');
+  const fileName = `TransGlobe-Manifest-${safeTracking}.pdf`;
+  doc.save(fileName);
+  return fileName;
 }

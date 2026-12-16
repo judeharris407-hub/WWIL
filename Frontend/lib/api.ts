@@ -35,6 +35,13 @@ export interface DatabaseParcel {
   transport_mode: 'Air Freight' | 'Ocean Freight' | 'Ground Logistics' | string;
   status: 'Order Received' | 'In Transit' | 'On Hold' | 'Out for Delivery' | 'Delivered' | string;
   estimated_delivery?: string;
+  departure_at?: string;
+  eta_at?: string;
+  pieces?: string;
+  payment_mode?: string;
+  total_freight?: number | string | null;
+  currency?: string;
+  remarks?: string;
   created_at?: string;
   updated_at?: string;
   history?: Array<{

@@ -161,7 +161,13 @@ router.post('/', async (req, res) => {
     status,
     estimated_delivery,
     estimatedDelivery,
+    expected_delivery_date,
+    expectedDeliveryDate,
     eta,
+    departure_at,
+    departureAt,
+    pickup_date,
+    pickupDate,
     current_location_name,
     currentLocationName,
     weight_kg,
@@ -169,6 +175,16 @@ router.post('/', async (req, res) => {
     weight,
     volume_cbm,
     volumeCbm,
+    pieces,
+    quantity,
+    payment_mode,
+    paymentMode,
+    total_freight,
+    totalFreight,
+    amount,
+    currency,
+    remarks,
+    comments,
     carrier_name,
     carrierName,
     carrier,
@@ -202,6 +218,19 @@ router.post('/', async (req, res) => {
   const resolvedRecipientPhone = recipient_phone || recipientPhone || null;
   const resolvedRecipientEmail = recipient_email || recipientEmail || null;
   const resolvedDescription    = description     || packageDescription || package_description || null;
+  const resolvedPieces         = (pieces ?? quantity) !== undefined && (pieces ?? quantity) !== null && String(pieces ?? quantity).trim() !== ''
+    ? String(pieces ?? quantity).trim()
+    : null;
+  const resolvedPaymentMode    = (payment_mode || paymentMode || null)?.toString?.().trim?.() || null;
+  const rawFreight             = total_freight ?? totalFreight ?? amount;
+  const cleanedFreight         = rawFreight !== undefined && rawFreight !== null && String(rawFreight).trim() !== ''
+    ? Number(String(rawFreight).replace(/[^0-9.-]/g, ''))
+    : NaN;
+  const resolvedTotalFreight   = Number.isFinite(cleanedFreight) ? cleanedFreight : null;
+  const resolvedCurrency       = (currency || 'USD').toString().trim().toUpperCase().slice(0, 10) || 'USD';
+  const resolvedRemarks        = (remarks || comments || null)?.toString?.().trim?.() || null;
+  const rawDep                 = departure_at || departureAt || pickup_date || pickupDate || null;
+  const resolvedDepartureAt    = rawDep && !isNaN(new Date(rawDep).getTime()) ? new Date(rawDep).toISOString() : new Date().toISOString();
 
   if (!resolvedTrackingNumber || !resolvedSenderName || !resolvedRecipientName || !resolvedOriginAddress || !resolvedDestinationAddress) {
     return res.status(400).json({
@@ -211,6 +240,7 @@ router.post('/', async (req, res) => {
   }
 
   try {
+    await ensureSchemaReady();
     // 1. Insert Parcel Record (including all expanded fields)
     const insertParcelSql = `
       INSERT INTO parcels (
@@ -228,9 +258,15 @@ router.post('/', async (req, res) => {
         transport_mode,
         status,
         estimated_delivery,
+        departure_at,
         current_location_name,
         weight_kg,
         volume_cbm,
+        pieces,
+        payment_mode,
+        total_freight,
+        currency,
+        remarks,
         carrier_name,
         vessel_or_flight,
         sender_phone,
@@ -238,7 +274,7 @@ router.post('/', async (req, res) => {
         recipient_email,
         description
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
       RETURNING *
     `;
 
@@ -256,10 +292,16 @@ router.post('/', async (req, res) => {
       current_lng || currentLng || origin_lng || originLng || 0,
       resolvedTransportMode,
       status || 'Order Received',
-      estimated_delivery || estimatedDelivery || eta || null,
+      estimated_delivery || estimatedDelivery || expected_delivery_date || expectedDeliveryDate || eta || null,
+      resolvedDepartureAt,
       current_location_name || currentLocationName || `${resolvedOriginAddress} Outbound Terminal`,
       (weight_kg || weightKg || weight) ? String(weight_kg || weightKg || weight) : null,
       (volume_cbm || volumeCbm) ? String(volume_cbm || volumeCbm) : null,
+      resolvedPieces,
+      resolvedPaymentMode,
+      resolvedTotalFreight,
+      resolvedCurrency,
+      resolvedRemarks,
       carrier_name || carrierName || carrier || 'WWIL Global Logistics Network',
       vessel_or_flight || vesselOrFlight || conveyance || null,
       resolvedSenderPhone,
@@ -515,11 +557,32 @@ async function handleSrcUpdateParcel(req, res) {
     currentLocationName,
     status,
     transport_mode,
+    estimated_delivery,
+    estimatedDelivery,
+    expected_delivery_date,
+    expectedDeliveryDate,
+    pieces,
+    quantity,
+    payment_mode,
+    paymentMode,
+    total_freight,
+    totalFreight,
+    amount,
+    currency,
+    remarks,
+    comments,
     manual_pin_override,
     manualPinOverride,
     auto_eta_enabled,
     autoEtaEnabled,
   } = req.body;
+
+  const rawUpdateFreight = total_freight ?? totalFreight ?? amount;
+  const cleanedUpdateFreight =
+    rawUpdateFreight !== undefined && rawUpdateFreight !== null && String(rawUpdateFreight).trim() !== ''
+      ? Number(String(rawUpdateFreight).replace(/[^0-9.-]/g, ''))
+      : NaN;
+  const resolvedTotalFreight = Number.isFinite(cleanedUpdateFreight) ? cleanedUpdateFreight : null;
 
   const rawLat = current_lat ?? currentLat ?? lat ?? latitude;
   const rawLng = current_lng ?? currentLng ?? lng ?? longitude;
@@ -552,7 +615,7 @@ async function handleSrcUpdateParcel(req, res) {
   try {
     await ensureSchemaReady();
     const isNumericId = /^\d+$/.test(String(id).trim());
-    const whereClause = isNumericId ? 'id = $8' : 'UPPER(TRIM(tracking_number)) = UPPER(TRIM($8))';
+    const whereClause = isNumericId ? 'id = $14' : 'UPPER(TRIM(tracking_number)) = UPPER(TRIM($14))';
     const updateSql = `
       UPDATE parcels
       SET
@@ -563,6 +626,12 @@ async function handleSrcUpdateParcel(req, res) {
         transport_mode = COALESCE($5, transport_mode),
         manual_pin_override = COALESCE($6, manual_pin_override),
         auto_eta_enabled = COALESCE($7, auto_eta_enabled),
+        estimated_delivery = COALESCE($8, estimated_delivery),
+        pieces = COALESCE($9, pieces),
+        payment_mode = COALESCE($10, payment_mode),
+        total_freight = COALESCE($11, total_freight),
+        currency = COALESCE($12, currency),
+        remarks = COALESCE($13, remarks),
         updated_at = CURRENT_TIMESTAMP
       WHERE ${whereClause}
       RETURNING *
@@ -575,6 +644,14 @@ async function handleSrcUpdateParcel(req, res) {
       transport_mode ?? null,
       resolvedOverride,
       resolvedAutoEta,
+      estimated_delivery ?? estimatedDelivery ?? expected_delivery_date ?? expectedDeliveryDate ?? null,
+      (pieces ?? quantity) !== undefined && (pieces ?? quantity) !== null && String(pieces ?? quantity).trim() !== ''
+        ? String(pieces ?? quantity).trim()
+        : null,
+      payment_mode ?? paymentMode ?? null,
+      resolvedTotalFreight,
+      currency ? String(currency).trim().toUpperCase().slice(0, 10) : null,
+      remarks ?? comments ?? null,
       isNumericId ? Number(id) : String(id).trim(),
     ]);
 

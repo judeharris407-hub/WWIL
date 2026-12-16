@@ -52,6 +52,16 @@ async function ensureSchemaReady() {
         ADD COLUMN IF NOT EXISTS manual_pin_override BOOLEAN DEFAULT FALSE;
         ALTER TABLE parcels
         ADD COLUMN IF NOT EXISTS auto_eta_enabled BOOLEAN DEFAULT FALSE;
+        ALTER TABLE parcels
+        ADD COLUMN IF NOT EXISTS pieces VARCHAR(100);
+        ALTER TABLE parcels
+        ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(100);
+        ALTER TABLE parcels
+        ADD COLUMN IF NOT EXISTS total_freight NUMERIC(12, 2);
+        ALTER TABLE parcels
+        ADD COLUMN IF NOT EXISTS currency VARCHAR(16) DEFAULT 'USD';
+        ALTER TABLE parcels
+        ADD COLUMN IF NOT EXISTS remarks TEXT;
         ALTER TABLE shipment_history
         ADD COLUMN IF NOT EXISTS tracking_number VARCHAR(100);
       `)

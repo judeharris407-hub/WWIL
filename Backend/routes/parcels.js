@@ -185,9 +185,18 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
     transport_mode,
     status = 'Order Received',
     estimated_delivery,
+    expected_delivery_date,
     current_location_name,
     weight_kg,
     volume_cbm,
+    pieces,
+    quantity,
+    payment_mode,
+    total_freight,
+    amount,
+    currency,
+    remarks,
+    comments,
     carrier_name,
     vessel_or_flight,
     sender_phone,
@@ -215,11 +224,14 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
     transportMode,
     type,
     estimatedDelivery,
+    expectedDeliveryDate,
     eta,
     currentLocationName,
     weightKg,
     weight,
     volumeCbm,
+    paymentMode,
+    totalFreight,
     carrierName,
     carrier,
     vesselOrFlight,
@@ -247,7 +259,7 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
   const resolvedDescription = (description || packageDescription || package_description || null)?.toString?.().trim?.() || null;
 
   const resolvedStatus = status || 'Order Received';
-  const resolvedEstimatedDelivery = estimated_delivery || estimatedDelivery || eta || null;
+  const resolvedEstimatedDelivery = estimated_delivery || estimatedDelivery || expected_delivery_date || expectedDeliveryDate || eta || null;
 
   // Origin & destination coordinate defaulting
   let rawOriginLat = origin_lat ?? originLat;
@@ -271,12 +283,12 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
   const resolvedCurrentLng = Number(rawCurrentLng ?? resolvedOriginLng);
 
   // Departure & ETA timestamps
-  const rawDeparture = req.body.departure_at || req.body.departureAt || null;
+  const rawDeparture = req.body.departure_at || req.body.departureAt || req.body.pickup_date || req.body.pickupDate || null;
   const resolvedDepartureAt = (rawDeparture && !isNaN(new Date(rawDeparture).getTime()))
     ? new Date(rawDeparture).toISOString()
     : new Date().toISOString();
 
-  const rawEta = req.body.eta_at || req.body.etaAt || null;
+  const rawEta = req.body.eta_at || req.body.etaAt || expected_delivery_date || expectedDeliveryDate || null;
   const resolvedEtaAt = (rawEta && !isNaN(new Date(rawEta).getTime()))
     ? new Date(rawEta).toISOString()
     : parseEtaToTimestamp(resolvedEstimatedDelivery, new Date(resolvedDepartureAt));
@@ -284,6 +296,18 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
   const resolvedCurrentLocationName = (current_location_name || currentLocationName || `${resolvedOriginAddress} Outbound Terminal`).toString().trim();
   const resolvedWeight = (weight_kg || weightKg || weight) ? String(weight_kg || weightKg || weight).trim() : null;
   const resolvedVolume = (volume_cbm || volumeCbm) ? String(volume_cbm || volumeCbm).trim() : null;
+  const resolvedPieces = (pieces ?? quantity) !== undefined && (pieces ?? quantity) !== null && String(pieces ?? quantity).trim() !== ''
+    ? String(pieces ?? quantity).trim()
+    : null;
+  const resolvedPaymentMode = (payment_mode || paymentMode || null)?.toString?.().trim?.() || null;
+  const rawTotalFreight = total_freight ?? totalFreight ?? amount;
+  const cleanedFreight =
+    rawTotalFreight !== undefined && rawTotalFreight !== null && String(rawTotalFreight).trim() !== ''
+      ? Number(String(rawTotalFreight).replace(/[^0-9.-]/g, ''))
+      : NaN;
+  const resolvedTotalFreight = Number.isFinite(cleanedFreight) ? cleanedFreight : null;
+  const resolvedCurrency = (currency || 'USD').toString().trim().toUpperCase().slice(0, 10) || 'USD';
+  const resolvedRemarks = (remarks || comments || null)?.toString?.().trim?.() || null;
   const resolvedCarrier = (carrier_name || carrierName || carrier || 'TransGlobe Global Logistics Network').toString().trim();
   const resolvedConveyance = (vessel_or_flight || vesselOrFlight || conveyance || null)?.toString?.().trim?.() || null;
   const resolvedAutoEtaEnabled = (auto_eta_enabled ?? autoEtaEnabled) === true;
@@ -338,6 +362,11 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
         current_location_name,
         weight_kg,
         volume_cbm,
+        pieces,
+        payment_mode,
+        total_freight,
+        currency,
+        remarks,
         carrier_name,
         vessel_or_flight,
         sender_phone,
@@ -346,7 +375,7 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
         description,
         auto_eta_enabled
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
       RETURNING *
     `;
 
@@ -370,6 +399,11 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
       resolvedCurrentLocationName,
       resolvedWeight,
       resolvedVolume,
+      resolvedPieces,
+      resolvedPaymentMode,
+      resolvedTotalFreight,
+      resolvedCurrency,
+      resolvedRemarks,
       resolvedCarrier,
       resolvedConveyance,
       resolvedSenderPhone,
@@ -470,10 +504,23 @@ async function handleUpdateParcel(req, res) {
     transport_mode,
     status,
     estimated_delivery,
+    estimatedDelivery,
+    expected_delivery_date,
+    expectedDeliveryDate,
     carrier_name,
     vessel_or_flight,
     weight_kg,
     volume_cbm,
+    pieces,
+    quantity,
+    payment_mode,
+    paymentMode,
+    total_freight,
+    totalFreight,
+    amount,
+    currency,
+    remarks,
+    comments,
     progress_percent,
     sender_phone,
     senderPhone,
@@ -489,6 +536,21 @@ async function handleUpdateParcel(req, res) {
   const resolvedRecipientPhone = recipient_phone || recipientPhone || null;
   const resolvedRecipientEmail = recipient_email || recipientEmail || null;
   const resolvedDescription = description || null;
+  const resolvedEstimatedDelivery =
+    estimated_delivery || estimatedDelivery || expected_delivery_date || expectedDeliveryDate || null;
+  const resolvedPieces =
+    (pieces ?? quantity) !== undefined && (pieces ?? quantity) !== null && String(pieces ?? quantity).trim() !== ''
+      ? String(pieces ?? quantity).trim()
+      : null;
+  const resolvedPaymentMode = payment_mode ?? paymentMode ?? null;
+  const rawUpdateFreight = total_freight ?? totalFreight ?? amount;
+  const cleanedUpdateFreight =
+    rawUpdateFreight !== undefined && rawUpdateFreight !== null && String(rawUpdateFreight).trim() !== ''
+      ? Number(String(rawUpdateFreight).replace(/[^0-9.-]/g, ''))
+      : NaN;
+  const resolvedTotalFreight = Number.isFinite(cleanedUpdateFreight) ? cleanedUpdateFreight : null;
+  const resolvedCurrency = currency ? String(currency).trim().toUpperCase().slice(0, 10) : null;
+  const resolvedRemarks = remarks ?? comments ?? null;
 
   const rawCurrentLat = current_lat ?? currentLat ?? lat ?? latitude;
   const rawCurrentLng = current_lng ?? currentLng ?? lng ?? longitude;
@@ -523,10 +585,10 @@ async function handleUpdateParcel(req, res) {
     resolvedManualPinOverride = true;
   }
 
-  const rawDeparture = req.body.departure_at || req.body.departureAt || null;
+  const rawDeparture = req.body.departure_at || req.body.departureAt || req.body.pickup_date || req.body.pickupDate || null;
   const resolvedDepartureAt = rawDeparture && !isNaN(new Date(rawDeparture).getTime()) ? new Date(rawDeparture).toISOString() : null;
 
-  const rawEta = req.body.eta_at || req.body.etaAt || null;
+  const rawEta = req.body.eta_at || req.body.etaAt || expected_delivery_date || expectedDeliveryDate || null;
   let resolvedEtaAt = rawEta && !isNaN(new Date(rawEta).getTime()) ? new Date(rawEta).toISOString() : null;
 
   const client = await pool.connect();
@@ -549,9 +611,9 @@ async function handleUpdateParcel(req, res) {
     const existingParcel = findRes.rows[0];
     const statusChanged = status && status !== existingParcel.status;
 
-    if (!resolvedEtaAt && estimated_delivery) {
+    if (!resolvedEtaAt && resolvedEstimatedDelivery) {
       resolvedEtaAt = parseEtaToTimestamp(
-        estimated_delivery,
+        resolvedEstimatedDelivery,
         resolvedDepartureAt ? new Date(resolvedDepartureAt) : new Date(existingParcel.departure_at || existingParcel.created_at || Date.now())
       );
     }
@@ -579,18 +641,23 @@ async function handleUpdateParcel(req, res) {
         vessel_or_flight = COALESCE($15, vessel_or_flight),
         weight_kg = COALESCE($16, weight_kg),
         volume_cbm = COALESCE($17, volume_cbm),
-        progress_percent = COALESCE($18, progress_percent),
-        sender_phone = COALESCE($19, sender_phone),
-        recipient_phone = COALESCE($20, recipient_phone),
-        recipient_email = COALESCE($21, recipient_email),
-        description = COALESCE($22, description),
-        current_lat = COALESCE($23, current_lat),
-        current_lng = COALESCE($24, current_lng),
-        current_location_name = COALESCE($25, current_location_name),
-        manual_pin_override = COALESCE($26, manual_pin_override),
-        auto_eta_enabled = COALESCE($27, auto_eta_enabled),
+        pieces = COALESCE($18, pieces),
+        payment_mode = COALESCE($19, payment_mode),
+        total_freight = COALESCE($20, total_freight),
+        currency = COALESCE($21, currency),
+        remarks = COALESCE($22, remarks),
+        progress_percent = COALESCE($23, progress_percent),
+        sender_phone = COALESCE($24, sender_phone),
+        recipient_phone = COALESCE($25, recipient_phone),
+        recipient_email = COALESCE($26, recipient_email),
+        description = COALESCE($27, description),
+        current_lat = COALESCE($28, current_lat),
+        current_lng = COALESCE($29, current_lng),
+        current_location_name = COALESCE($30, current_location_name),
+        manual_pin_override = COALESCE($31, manual_pin_override),
+        auto_eta_enabled = COALESCE($32, auto_eta_enabled),
         updated_at = CURRENT_TIMESTAMP
-      WHERE id = $28
+      WHERE id = $33
       RETURNING *
     `;
 
@@ -605,13 +672,18 @@ async function handleUpdateParcel(req, res) {
       dest_lng ?? null,
       transport_mode ?? null,
       status ?? null,
-      estimated_delivery ?? null,
+      resolvedEstimatedDelivery,
       resolvedDepartureAt,
       resolvedEtaAt,
       carrier_name ?? null,
       vessel_or_flight ?? null,
       weight_kg ? String(weight_kg) : null,
       volume_cbm ? String(volume_cbm) : null,
+      resolvedPieces,
+      resolvedPaymentMode,
+      resolvedTotalFreight,
+      resolvedCurrency,
+      resolvedRemarks,
       progress_percent ?? null,
       resolvedSenderPhone,
       resolvedRecipientPhone,

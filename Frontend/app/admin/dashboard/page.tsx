@@ -116,6 +116,12 @@ export default function AdminDashboardPage() {
     pieces: '4 Pallets',
     description: 'Precision avionics spare components (Class 9 cargo). Handle with extreme care.',
     serviceLevel: 'Guaranteed Priority Freight',
+    paymentMode: 'Bank Transfer',
+    totalFreight: '',
+    currency: 'USD',
+    pickupDate: new Date().toISOString().split('T')[0],
+    expectedDeliveryDate: '',
+    remarks: '',
     eta: 'In 3 Business Days',
     status: 'In Transit' as Shipment['status'],
     statusStep: 2 as Shipment['statusStep'],
@@ -480,6 +486,32 @@ export default function AdminDashboardPage() {
         ];
       }
 
+      const parsedPickupIso = newShipment.pickupDate
+        ? new Date(`${newShipment.pickupDate}T12:00:00Z`).toISOString()
+        : new Date().toISOString();
+      const formattedPickupDisplay = new Date(parsedPickupIso).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
+      const parsedExpectedIso = newShipment.expectedDeliveryDate
+        ? new Date(`${newShipment.expectedDeliveryDate}T12:00:00Z`).toISOString()
+        : null;
+      const resolvedEstimatedDelivery = newShipment.expectedDeliveryDate
+        ? new Date(`${newShipment.expectedDeliveryDate}T12:00:00Z`).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            timeZone: 'UTC',
+          })
+        : (newShipment.eta || 'Pending Schedule');
+      const numericFreight = newShipment.totalFreight.trim() !== ''
+        ? Number(newShipment.totalFreight.replace(/[^0-9.-]/g, ''))
+        : NaN;
+      const resolvedTotalFreight = Number.isFinite(numericFreight) ? numericFreight : null;
+      const resolvedCurrency = (newShipment.currency || 'USD').trim().toUpperCase();
+
       const shipmentToAdd: Shipment = {
         id: newShipment.id.trim().toUpperCase(),
         type: newShipment.type,
@@ -491,6 +523,10 @@ export default function AdminDashboardPage() {
         recipientPhone: newShipment.recipientPhone,
         recipientEmail: newShipment.recipientEmail,
         description: newShipment.description,
+        paymentMode: newShipment.paymentMode || undefined,
+        totalFreight: resolvedTotalFreight,
+        currency: resolvedCurrency,
+        remarks: newShipment.remarks || undefined,
         origin: {
           name: newShipment.originName,
           portCode: newShipment.originPortCode,
@@ -512,18 +548,20 @@ export default function AdminDashboardPage() {
         },
         status: newShipment.status,
         statusStep: newShipment.statusStep,
-        eta: newShipment.eta,
-        departedAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        eta: resolvedEstimatedDelivery,
+        departedAt: formattedPickupDisplay,
+        departure_at: parsedPickupIso,
+        eta_at: parsedExpectedIso || undefined,
         pieces: newShipment.pieces,
         weight: newShipment.weight,
         serviceLevel: newShipment.serviceLevel,
         routeCoordinates: routeCoords,
         checkpoints: [
           {
-            time: 'Just now',
+            time: formattedPickupDisplay,
             location: newShipment.originName,
             title: 'Shipment Created & Manifested',
-            detail: 'Consignment entered into TransGlobe enterprise logistics network.',
+            detail: newShipment.remarks || 'Consignment entered into TransGlobe enterprise logistics network.',
             completed: true,
           },
         ],
@@ -553,11 +591,17 @@ export default function AdminDashboardPage() {
         current_lng: Number(newShipment.originLng),
         transport_mode: newShipment.type === 'Air' ? 'Air Freight' : newShipment.type === 'Ocean' ? 'Ocean Freight' : 'Ground Logistics',
         status: newShipment.status,
-        estimated_delivery: newShipment.eta,
-        departure_at: new Date().toISOString(),
+        estimated_delivery: resolvedEstimatedDelivery,
+        eta_at: parsedExpectedIso,
+        departure_at: parsedPickupIso,
         carrier_name: newShipment.carrier,
         vessel_or_flight: newShipment.conveyance,
         weight_kg: newShipment.weight,
+        pieces: newShipment.pieces || null,
+        payment_mode: newShipment.paymentMode || null,
+        total_freight: resolvedTotalFreight,
+        currency: resolvedCurrency,
+        remarks: newShipment.remarks || null,
         auto_eta_enabled: false,
       };
 
@@ -1513,18 +1557,94 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              {/* Package / Consignment Description */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Package / Consignment Description
-                </label>
-                <textarea
-                  rows={2}
-                  value={newShipment.description}
-                  onChange={(e) => setNewShipment({ ...newShipment, description: e.target.value })}
-                  placeholder="e.g. High-value avionics spare parts, temperature-controlled, fragile container class 9..."
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
-                />
+              {/* Billing, Schedule & Payment Details */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1 border-t border-slate-100">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Payment Mode</label>
+                  <select
+                    value={newShipment.paymentMode}
+                    onChange={(e) => setNewShipment({ ...newShipment, paymentMode: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  >
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Wire">Wire</option>
+                    <option value="Card">Card</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Crypto">Crypto</option>
+                    <option value="Chime">Chime</option>
+                    <option value="Invoice">Invoice</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Total Freight / Amount</label>
+                  <div className="flex gap-1.5">
+                    <select
+                      value={newShipment.currency}
+                      onChange={(e) => setNewShipment({ ...newShipment, currency: e.target.value })}
+                      className="w-20 px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    >
+                      <option value="USD">USD</option>
+                      <option value="EUR">EUR</option>
+                      <option value="GBP">GBP</option>
+                      <option value="CAD">CAD</option>
+                    </select>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={newShipment.totalFreight}
+                      onChange={(e) => setNewShipment({ ...newShipment, totalFreight: e.target.value })}
+                      placeholder="e.g. 2450.00"
+                      className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Pickup / Departure Date</label>
+                  <input
+                    type="date"
+                    value={newShipment.pickupDate}
+                    onChange={(e) => setNewShipment({ ...newShipment, pickupDate: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Expected Delivery Date</label>
+                  <input
+                    type="date"
+                    value={newShipment.expectedDeliveryDate}
+                    onChange={(e) => setNewShipment({ ...newShipment, expectedDeliveryDate: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+              </div>
+
+              {/* Package / Consignment Description & Remarks */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Package / Consignment Description
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={newShipment.description}
+                    onChange={(e) => setNewShipment({ ...newShipment, description: e.target.value })}
+                    placeholder="e.g. High-value avionics spare parts, temperature-controlled, fragile container class 9..."
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Remarks / Handling Comments
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={newShipment.remarks}
+                    onChange={(e) => setNewShipment({ ...newShipment, remarks: e.target.value })}
+                    placeholder="e.g. Priority customs bond cleared; direct signature upon delivery..."
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
               </div>
 
               <div className="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
