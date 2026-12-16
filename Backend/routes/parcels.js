@@ -259,7 +259,7 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
   const resolvedDescription = (description || packageDescription || package_description || null)?.toString?.().trim?.() || null;
 
   const resolvedStatus = status || 'Order Received';
-  const resolvedEstimatedDelivery = estimated_delivery || estimatedDelivery || expected_delivery_date || expectedDeliveryDate || eta || null;
+  let resolvedEstimatedDelivery = estimated_delivery || estimatedDelivery || expected_delivery_date || expectedDeliveryDate || eta || null;
 
   // Origin & destination coordinate defaulting
   let rawOriginLat = origin_lat ?? originLat;
@@ -292,6 +292,15 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
   const resolvedEtaAt = (rawEta && !isNaN(new Date(rawEta).getTime()))
     ? new Date(rawEta).toISOString()
     : parseEtaToTimestamp(resolvedEstimatedDelivery, new Date(resolvedDepartureAt));
+  if (rawEta && !isNaN(new Date(rawEta).getTime()) && !resolvedEstimatedDelivery) {
+    resolvedEstimatedDelivery = new Date(resolvedEtaAt).toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
 
   const resolvedCurrentLocationName = (current_location_name || currentLocationName || `${resolvedOriginAddress} Outbound Terminal`).toString().trim();
   const resolvedWeight = (weight_kg || weightKg || weight) ? String(weight_kg || weightKg || weight).trim() : null;
@@ -311,6 +320,7 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
   const resolvedCarrier = (carrier_name || carrierName || carrier || 'TransGlobe Global Logistics Network').toString().trim();
   const resolvedConveyance = (vessel_or_flight || vesselOrFlight || conveyance || null)?.toString?.().trim?.() || null;
   const resolvedAutoEtaEnabled = (auto_eta_enabled ?? autoEtaEnabled) === true;
+  const resolvedManualPinOverride = false;
 
   // Input Validation
   if (!resolvedTrackingNumber || !resolvedSenderName || !resolvedRecipientName || !resolvedOriginAddress || !resolvedDestinationAddress || !resolvedTransportMode) {
@@ -373,9 +383,10 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
         recipient_phone,
         recipient_email,
         description,
-        auto_eta_enabled
+        auto_eta_enabled,
+        manual_pin_override
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32)
       RETURNING *
     `;
 
@@ -411,6 +422,7 @@ router.post('/', verifyAdminToken, validateBody(createParcelSchema), async (req,
       resolvedRecipientEmail,
       resolvedDescription,
       resolvedAutoEtaEnabled,
+      resolvedManualPinOverride,
     ];
 
     const parcelResult = await client.query(insertParcelSql, parcelValues);
@@ -502,15 +514,21 @@ async function handleUpdateParcel(req, res) {
     auto_eta_enabled,
     autoEtaEnabled,
     transport_mode,
+    transportMode,
     status,
     estimated_delivery,
     estimatedDelivery,
     expected_delivery_date,
     expectedDeliveryDate,
     carrier_name,
+    carrierName,
     vessel_or_flight,
+    vesselOrFlight,
+    conveyance,
     weight_kg,
+    weightKg,
     volume_cbm,
+    volumeCbm,
     pieces,
     quantity,
     payment_mode,
@@ -532,11 +550,23 @@ async function handleUpdateParcel(req, res) {
     notes,
   } = req.body;
 
-  const resolvedSenderPhone = sender_phone || senderPhone || null;
-  const resolvedRecipientPhone = recipient_phone || recipientPhone || null;
-  const resolvedRecipientEmail = recipient_email || recipientEmail || null;
+  const resolvedSenderPhone = (sender_phone || senderPhone || null)?.toString?.().trim?.() || null;
+  const resolvedRecipientPhone = (recipient_phone || recipientPhone || null)?.toString?.().trim?.() || null;
+  const resolvedRecipientEmail = (recipient_email || recipientEmail || null)?.toString?.().trim?.() || null;
   const resolvedDescription = description || null;
-  const resolvedEstimatedDelivery =
+  let resolvedTransportMode = transport_mode || transportMode || null;
+  if (resolvedTransportMode === 'Air') resolvedTransportMode = 'Air Freight';
+  if (resolvedTransportMode === 'Ocean') resolvedTransportMode = 'Ocean Freight';
+  if (resolvedTransportMode === 'Ground') resolvedTransportMode = 'Ground Logistics';
+  const resolvedCarrierName = (carrier_name || carrierName || null)?.toString?.().trim?.() || null;
+  const resolvedVesselOrFlight = (vessel_or_flight || vesselOrFlight || conveyance || null)?.toString?.().trim?.() || null;
+  const resolvedWeightKg = (weight_kg ?? weightKg) !== undefined && (weight_kg ?? weightKg) !== null && String(weight_kg ?? weightKg).trim() !== ''
+    ? String(weight_kg ?? weightKg).trim()
+    : null;
+  const resolvedVolumeCbm = (volume_cbm ?? volumeCbm) !== undefined && (volume_cbm ?? volumeCbm) !== null && String(volume_cbm ?? volumeCbm).trim() !== ''
+    ? String(volume_cbm ?? volumeCbm).trim()
+    : null;
+  let resolvedEstimatedDelivery =
     estimated_delivery || estimatedDelivery || expected_delivery_date || expectedDeliveryDate || null;
   const resolvedPieces =
     (pieces ?? quantity) !== undefined && (pieces ?? quantity) !== null && String(pieces ?? quantity).trim() !== ''
@@ -609,13 +639,28 @@ async function handleUpdateParcel(req, res) {
     }
 
     const existingParcel = findRes.rows[0];
-    const statusChanged = status && status !== existingParcel.status;
+    const statusChanged = Boolean(status && status !== existingParcel.status);
+    const locationChanged = Boolean(
+      resolvedCurrentLocationName && resolvedCurrentLocationName !== existingParcel.current_location_name
+    );
+    const modeChanged = Boolean(
+      resolvedTransportMode && resolvedTransportMode !== existingParcel.transport_mode
+    );
 
     if (!resolvedEtaAt && resolvedEstimatedDelivery) {
       resolvedEtaAt = parseEtaToTimestamp(
         resolvedEstimatedDelivery,
         resolvedDepartureAt ? new Date(resolvedDepartureAt) : new Date(existingParcel.departure_at || existingParcel.created_at || Date.now())
       );
+    }
+    if (resolvedEtaAt && !resolvedEstimatedDelivery) {
+      resolvedEstimatedDelivery = new Date(resolvedEtaAt).toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
     }
 
     await client.query('BEGIN');
@@ -670,15 +715,15 @@ async function handleUpdateParcel(req, res) {
       origin_lng ?? null,
       dest_lat ?? null,
       dest_lng ?? null,
-      transport_mode ?? null,
+      resolvedTransportMode,
       status ?? null,
       resolvedEstimatedDelivery,
       resolvedDepartureAt,
       resolvedEtaAt,
-      carrier_name ?? null,
-      vessel_or_flight ?? null,
-      weight_kg ? String(weight_kg) : null,
-      volume_cbm ? String(volume_cbm) : null,
+      resolvedCarrierName,
+      resolvedVesselOrFlight,
+      resolvedWeightKg,
+      resolvedVolumeCbm,
       resolvedPieces,
       resolvedPaymentMode,
       resolvedTotalFreight,
@@ -700,9 +745,9 @@ async function handleUpdateParcel(req, res) {
     const updateRes = await client.query(updateSql, updateValues);
     const updatedParcel = updateRes.rows[0];
 
-    // 3. If status changed or coordinates were updated, append to shipment_history
+    // 3. If status changed, location/mode updated, or coordinates adjusted, append to shipment_history
     let auditLogEntry = null;
-    if (statusChanged || hasCurrentCoords) {
+    if (statusChanged || hasCurrentCoords || locationChanged || modeChanged) {
       const historySql = `
         INSERT INTO shipment_history (
           parcel_id,
@@ -719,7 +764,9 @@ async function handleUpdateParcel(req, res) {
       `;
 
       const defaultNote = statusChanged
-        ? `Consignment status updated to "${updatedParcel.status}".`
+        ? `Consignment status updated to "${updatedParcel.status}" (${updatedParcel.current_location_name || updatedParcel.origin_address}).`
+        : locationChanged || modeChanged
+        ? `Route handover updated: ${updatedParcel.transport_mode} at ${updatedParcel.current_location_name || updatedParcel.origin_address}.`
         : 'Manual pin position saved via dispatch console.';
 
       const historyValues = [

@@ -130,6 +130,7 @@ export interface DatabaseParcel {
   estimated_delivery?: string;
   departure_at?: string;
   eta_at?: string;
+  progress_percent?: number | null;
   pieces?: string;
   payment_mode?: string;
   total_freight?: number | string | null;

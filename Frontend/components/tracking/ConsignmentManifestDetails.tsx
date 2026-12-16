@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Shipment } from '@/lib/trackingData';
 import { TransGlobeEmblem } from '@/components/TransGlobeLogo';
+import { calculateProgressPercent, formatScheduleTimestamp } from '@/utils/routeInterpolation';
 
 interface ConsignmentManifestDetailsProps {
   shipment: Shipment;
@@ -62,7 +63,10 @@ export default function ConsignmentManifestDetails({
   onDownloadPdf,
   isGeneratingPdf = false,
 }: ConsignmentManifestDetailsProps) {
-  const departureDisplay = formatDateTime(shipment.departure_at, shipment.departedAt) || 'Scheduled';
+  const departureDisplay = formatScheduleTimestamp(shipment.departure_at, shipment.departedAt);
+  const resolvedDepartureDisplay = departureDisplay === 'Pending Schedule' ? 'Scheduled' : departureDisplay;
+  const etaDisplay = formatScheduleTimestamp(shipment.eta_at, shipment.eta);
+  const progressPct = calculateProgressPercent(shipment);
   const shipperAddress = shipment.senderAddress || shipment.origin.name;
   const receiverAddress = shipment.receiverAddress || shipment.destination.name;
 
@@ -91,7 +95,7 @@ export default function ConsignmentManifestDetails({
                     shipment.status
                   )}`}
                 >
-                  {shipment.status}
+                  {shipment.status} ({progressPct}%)
                 </span>
               </div>
               <h3 className="font-display font-extrabold text-xl sm:text-2xl text-[#0F172A] mt-0.5">
@@ -134,7 +138,7 @@ export default function ConsignmentManifestDetails({
         </div>
 
         {/* Executive Route, Mode & Payload Summary */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 sm:p-5 bg-slate-50/80 rounded-xl border border-slate-200/80">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 p-4 sm:p-5 bg-slate-50/80 rounded-xl border border-slate-200/80">
           <div>
             <span className="text-[11px] font-medium text-slate-500 block">Origin Terminal</span>
             <strong className="text-sm font-bold text-[#0F172A] block truncate mt-0.5">
@@ -160,10 +164,22 @@ export default function ConsignmentManifestDetails({
               Departure &amp; Mode
             </span>
             <strong className="text-sm font-bold text-[#0F172A] font-mono block truncate mt-0.5">
-              {departureDisplay}
+              {resolvedDepartureDisplay}
             </strong>
             <span className="text-[11px] text-[#2563EB] font-medium truncate block">
               {shipment.transportMode || `${shipment.type} Freight`}
+            </span>
+          </div>
+
+          <div>
+            <span className="text-[11px] font-medium text-slate-500 block">
+              Scheduled ETA
+            </span>
+            <strong className="text-sm font-bold text-[#0F172A] font-mono block truncate mt-0.5">
+              {etaDisplay}
+            </strong>
+            <span className="text-[11px] text-emerald-700 font-medium truncate block">
+              Route Progress: {progressPct}%
             </span>
           </div>
 

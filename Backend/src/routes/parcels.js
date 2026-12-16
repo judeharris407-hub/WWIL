@@ -557,10 +557,19 @@ async function handleSrcUpdateParcel(req, res) {
     currentLocationName,
     status,
     transport_mode,
+    transportMode,
+    carrier_name,
+    carrierName,
+    vessel_or_flight,
+    vesselOrFlight,
     estimated_delivery,
     estimatedDelivery,
     expected_delivery_date,
     expectedDeliveryDate,
+    departure_at,
+    departureAt,
+    eta_at,
+    etaAt,
     pieces,
     quantity,
     payment_mode,
@@ -576,6 +585,11 @@ async function handleSrcUpdateParcel(req, res) {
     auto_eta_enabled,
     autoEtaEnabled,
   } = req.body;
+
+  const rawDep = departure_at || departureAt || null;
+  const resolvedDepAt = rawDep && !isNaN(new Date(rawDep).getTime()) ? new Date(rawDep).toISOString() : null;
+  const rawEta = eta_at || etaAt || expected_delivery_date || expectedDeliveryDate || null;
+  const resolvedEtaAt = rawEta && !isNaN(new Date(rawEta).getTime()) ? new Date(rawEta).toISOString() : null;
 
   const rawUpdateFreight = total_freight ?? totalFreight ?? amount;
   const cleanedUpdateFreight =
@@ -615,7 +629,7 @@ async function handleSrcUpdateParcel(req, res) {
   try {
     await ensureSchemaReady();
     const isNumericId = /^\d+$/.test(String(id).trim());
-    const whereClause = isNumericId ? 'id = $14' : 'UPPER(TRIM(tracking_number)) = UPPER(TRIM($14))';
+    const whereClause = isNumericId ? 'id = $18' : 'UPPER(TRIM(tracking_number)) = UPPER(TRIM($18))';
     const updateSql = `
       UPDATE parcels
       SET
@@ -632,6 +646,10 @@ async function handleSrcUpdateParcel(req, res) {
         total_freight = COALESCE($11, total_freight),
         currency = COALESCE($12, currency),
         remarks = COALESCE($13, remarks),
+        departure_at = COALESCE($14, departure_at),
+        eta_at = COALESCE($15, eta_at),
+        carrier_name = COALESCE($16, carrier_name),
+        vessel_or_flight = COALESCE($17, vessel_or_flight),
         updated_at = CURRENT_TIMESTAMP
       WHERE ${whereClause}
       RETURNING *
@@ -641,7 +659,7 @@ async function handleSrcUpdateParcel(req, res) {
       hasCoords ? Number(rawLng) : null,
       current_location_name ?? currentLocationName ?? location_name ?? locationName ?? null,
       status ?? null,
-      transport_mode ?? null,
+      transport_mode ?? transportMode ?? null,
       resolvedOverride,
       resolvedAutoEta,
       estimated_delivery ?? estimatedDelivery ?? expected_delivery_date ?? expectedDeliveryDate ?? null,
@@ -652,6 +670,10 @@ async function handleSrcUpdateParcel(req, res) {
       resolvedTotalFreight,
       currency ? String(currency).trim().toUpperCase().slice(0, 10) : null,
       remarks ?? comments ?? null,
+      resolvedDepAt,
+      resolvedEtaAt,
+      carrier_name ?? carrierName ?? null,
+      vessel_or_flight ?? vesselOrFlight ?? null,
       isNumericId ? Number(id) : String(id).trim(),
     ]);
 

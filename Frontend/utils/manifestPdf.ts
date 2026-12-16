@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { Checkpoint, Shipment } from '@/lib/trackingData';
+import { calculateProgressPercent, formatScheduleTimestamp } from '@/utils/routeInterpolation';
 
 type RGB = [number, number, number];
 
@@ -475,15 +476,15 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
   const resolvedPieces = safeText(shipment.pieces) !== 'N/A'
     ? safeText(shipment.pieces)
     : safeText(shipment.quantity, 'N/A');
-  const resolvedPickup = shipment.departure_at
-    ? formatDate(shipment.departure_at, safeText(shipment.departedAt))
-    : safeText(shipment.departedAt);
-  const resolvedExpectedDelivery =
-    shipment.eta && shipment.eta !== 'Pending Schedule' && shipment.eta !== '—'
-      ? safeText(shipment.eta, 'Pending Schedule')
-      : shipment.eta_at
-      ? formatDate(shipment.eta_at, 'Pending Schedule')
-      : 'Pending Schedule';
+  const resolvedPickup = safeText(
+    formatScheduleTimestamp(shipment.departure_at, shipment.departedAt),
+    'Pending Schedule'
+  );
+  const resolvedExpectedDelivery = safeText(
+    formatScheduleTimestamp(shipment.eta_at, shipment.eta),
+    'Pending Schedule'
+  );
+  const progressPct = calculateProgressPercent(shipment);
   const resolvedPaymentMode = safeText(shipment.paymentMode, 'Pending / On File');
   const resolvedFreightFormatted = formatFreightAmount(shipment.totalFreight, shipment.currency);
   const hasNumericFreight =
@@ -639,7 +640,7 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
   const statusHeaderH = 7.5;
   const statusColWidths = [46, 88, contentWidth - 46 - 88]; // Sums to 184mm (contentWidth)
   const statusCells = [
-    { label: 'Latest Status', value: latestStatusLabel, color: statusPalette.text, fontSize: 8.4 },
+    { label: 'Latest Status', value: `${latestStatusLabel} (${progressPct}%)`, color: statusPalette.text, fontSize: 8.2 },
     { label: 'Current Location', value: latestLocationLabel, color: NAVY, fontSize: 8.4 },
     { label: 'Timestamp / Updated', value: latestTimeLabel, color: SLATE_700, fontSize: 8.0 },
   ];

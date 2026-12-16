@@ -129,6 +129,33 @@ export function slerp(p1: LatLng, p2: LatLng, t: number): LatLng {
 }
 
 /**
+ * Formats an ISO timestamp or fallback date label consistently across
+ * the customer tracking page, admin dashboard, and downloadable PDF receipt.
+ */
+export function formatScheduleTimestamp(
+  rawTimestamp?: string | null,
+  fallbackText?: string | null
+): string {
+  if (rawTimestamp) {
+    const d = new Date(rawTimestamp);
+    if (!isNaN(d.getTime())) {
+      return d.toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    }
+  }
+  const fb = fallbackText ? String(fallbackText).trim() : '';
+  if (fb && fb !== '—' && fb !== '-' && fb.toLowerCase() !== 'pending schedule') {
+    return fb;
+  }
+  return 'Pending Schedule';
+}
+
+/**
  * Calculates the current real-time progress fraction (0.0 to 1.0) of a shipment.
  */
 export function calculateLiveProgress(parcel: any, now: number = Date.now()): number {
@@ -139,15 +166,36 @@ export function calculateLiveProgress(parcel: any, now: number = Date.now()): nu
   if (isDelivered) {
     return 1;
   }
+
+  const rawStoredProgress = parcel.progress_percent ?? parcel.progressPercent;
+  const hasStoredProgress =
+    rawStoredProgress !== undefined &&
+    rawStoredProgress !== null &&
+    String(rawStoredProgress).trim() !== '' &&
+    Number.isFinite(Number(rawStoredProgress));
+  const storedFraction = hasStoredProgress
+    ? Math.min(1, Math.max(0, Number(rawStoredProgress) / 100))
+    : null;
+
+  const getStageFallback = (): number => {
+    if (storedFraction !== null && storedFraction > 0) return storedFraction;
+    if (rawStatus === 'out for delivery') return 0.8;
+    if (rawStatus.includes('hold') || rawStatus.includes('customs') || rawStatus.includes('exception')) return 0.5;
+    if (rawStatus === 'in transit') return 0.35;
+    if (rawStatus === 'order received' || rawStatus === 'pending') return 0.1;
+    return 0;
+  };
+
   const isAutoEtaEnabled = (parcel.auto_eta_enabled ?? parcel.autoEtaEnabled) === true;
-  if (!isAutoEtaEnabled || (parcel.manual_pin_override ?? parcel.manualPinOverride) === true) {
-    return (parcel.progress_percent || parcel.progressPercent || 0) / 100;
+  const isManualOverride = (parcel.manual_pin_override ?? parcel.manualPinOverride) === true;
+  if (!isAutoEtaEnabled || isManualOverride) {
+    return getStageFallback();
   }
   if (rawStatus === 'order received' || rawStatus === 'pending') {
     return 0;
   }
   if (rawStatus !== 'in transit' && rawStatus !== 'out for delivery') {
-    return (parcel.progress_percent || parcel.progressPercent || 0) / 100;
+    return getStageFallback();
   }
 
   const departureVal =
@@ -168,10 +216,17 @@ export function calculateLiveProgress(parcel: any, now: number = Date.now()): nu
   const etaMs = parseTimestamp(etaVal, departureMs);
 
   if (!etaMs || etaMs <= departureMs) {
-    return (parcel.progress_percent || parcel.progressPercent || 0) / 100;
+    return getStageFallback();
   }
 
   return Math.min(1, Math.max(0, (now - departureMs) / (etaMs - departureMs)));
+}
+
+/**
+ * Integer route progress percentage (0 to 100) matching calculateLiveProgress.
+ */
+export function calculateProgressPercent(parcel: any, now: number = Date.now()): number {
+  return Math.round(calculateLiveProgress(parcel, now) * 100);
 }
 
 /**

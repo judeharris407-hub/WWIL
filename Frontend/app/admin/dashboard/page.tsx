@@ -28,7 +28,8 @@ import {
   LogOut,
   User,
   Compass,
-  Navigation
+  Navigation,
+  Edit3
 } from 'lucide-react';
 import { 
   Shipment, 
@@ -46,7 +47,7 @@ import { getAdminSession, logoutAdmin, AdminUser } from '@/lib/auth';
 import PlaceAutocomplete, { PlaceResult } from '@/components/admin/PlaceAutocomplete';
 import { MapPickedLocation } from '@/components/admin/MapPickerModal';
 import { calculateModeAwareRoute } from '@/lib/routing';
-import { calculateLivePosition } from '@/utils/routeInterpolation';
+import { calculateLivePosition, formatScheduleTimestamp, calculateProgressPercent } from '@/utils/routeInterpolation';
 import { getApiBaseUrl, adminFetch, isAuthSessionError, verifyAdminSession } from '@/lib/api';
 
 // Dynamically import AdminLocationMap and MapPickerModal with SSR disabled for Leaflet
@@ -77,12 +78,41 @@ export default function AdminDashboardPage() {
 
   // Modal States
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [mapPickerTarget, setMapPickerTarget] = useState<'origin' | 'destination' | null>(null);
   const [activeShipmentId, setActiveShipmentId] = useState<string | null>(null);
   const [isCreatingShipment, setIsCreatingShipment] = useState(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [isSavingPin, setIsSavingPin] = useState(false);
   const [togglingAutoEtaId, setTogglingAutoEtaId] = useState<string | null>(null);
+
+  const toDateTimeLocalValue = (raw?: string | null): string => {
+    const d = raw ? new Date(raw) : new Date();
+    if (isNaN(d.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  // Edit Shipment Form State (Option A mid-transit updates on a single tracking ID)
+  const [editShipmentForm, setEditShipmentForm] = useState({
+    id: '',
+    status: 'In Transit' as Shipment['status'],
+    transportMode: 'Air Freight',
+    carrierName: '',
+    conveyance: '',
+    currentLocationName: '',
+    departureDateTime: '',
+    etaDateTime: '',
+    autoEtaEnabled: false,
+    weight: '',
+    pieces: '',
+    paymentMode: 'Bank Transfer',
+    totalFreight: '',
+    currency: 'USD',
+    remarks: '',
+    checkpointNote: '',
+  });
 
   // Location Adjuster Form State
   const [editLat, setEditLat] = useState<number>(50.0);
@@ -119,8 +149,9 @@ export default function AdminDashboardPage() {
     paymentMode: 'Bank Transfer',
     totalFreight: '',
     currency: 'USD',
-    pickupDate: new Date().toISOString().split('T')[0],
+    pickupDate: toDateTimeLocalValue(new Date().toISOString()),
     expectedDeliveryDate: '',
+    autoEtaEnabled: false,
     remarks: '',
     eta: 'In 3 Business Days',
     status: 'In Transit' as Shipment['status'],
@@ -518,6 +549,112 @@ export default function AdminDashboardPage() {
     }
   };
 
+  // Open Edit Consignment Stage & Schedule Modal
+  const openEditModal = (s: Shipment) => {
+    const parsedEtaIso =
+      s.eta_at && !isNaN(new Date(s.eta_at).getTime())
+        ? s.eta_at
+        : s.eta && !isNaN(new Date(s.eta).getTime())
+        ? new Date(s.eta).toISOString()
+        : '';
+
+    setActiveShipmentId(s.id);
+    setEditShipmentForm({
+      id: s.id,
+      status: s.status,
+      transportMode: s.transportMode || (s.type === 'Air' ? 'Air Freight' : s.type === 'Ocean' ? 'Ocean Freight' : 'Ground Logistics'),
+      carrierName: s.carrier || '',
+      conveyance: s.conveyance || '',
+      currentLocationName: s.currentLocation?.name || s.origin.name,
+      departureDateTime: toDateTimeLocalValue(s.departure_at || new Date().toISOString()),
+      etaDateTime: parsedEtaIso ? toDateTimeLocalValue(parsedEtaIso) : '',
+      autoEtaEnabled: Boolean(s.auto_eta_enabled),
+      weight: s.weight || '',
+      pieces: s.pieces && s.pieces !== '—' ? s.pieces : '',
+      paymentMode: s.paymentMode || 'Bank Transfer',
+      totalFreight: s.totalFreight != null ? String(s.totalFreight) : '',
+      currency: s.currency || 'USD',
+      remarks: s.remarks || '',
+      checkpointNote: '',
+    });
+    setEditModalOpen(true);
+  };
+
+  // Save Edited Shipment Details / Stage / ETA (PUT /api/parcels/:id)
+  const handleSaveEditShipment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editShipmentForm.id || isSavingEdit) return;
+
+    const targetShipment = shipments[editShipmentForm.id];
+    const dbIdentifier = targetShipment?.dbId || editShipmentForm.id;
+    const departureIso = editShipmentForm.departureDateTime
+      ? new Date(editShipmentForm.departureDateTime).toISOString()
+      : null;
+    const etaIso = editShipmentForm.etaDateTime
+      ? new Date(editShipmentForm.etaDateTime).toISOString()
+      : null;
+    const formattedEta = etaIso
+      ? formatScheduleTimestamp(etaIso)
+      : targetShipment?.eta || 'Pending Schedule';
+    const numericFreight =
+      editShipmentForm.totalFreight.trim() !== ''
+        ? Number(editShipmentForm.totalFreight.replace(/[^0-9.-]/g, ''))
+        : NaN;
+    const resolvedFreight = Number.isFinite(numericFreight) ? numericFreight : null;
+
+    setIsSavingEdit(true);
+    try {
+      const response = await adminFetch(`/parcels/${dbIdentifier}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          status: editShipmentForm.status,
+          transport_mode: editShipmentForm.transportMode,
+          carrier_name: editShipmentForm.carrierName || null,
+          vessel_or_flight: editShipmentForm.conveyance || null,
+          current_location_name: editShipmentForm.currentLocationName || null,
+          departure_at: departureIso,
+          eta_at: etaIso,
+          estimated_delivery: formattedEta,
+          auto_eta_enabled: editShipmentForm.autoEtaEnabled,
+          manual_pin_override: !editShipmentForm.autoEtaEnabled,
+          weight_kg: editShipmentForm.weight || null,
+          pieces: editShipmentForm.pieces || null,
+          payment_mode: editShipmentForm.paymentMode || null,
+          total_freight: resolvedFreight,
+          currency: editShipmentForm.currency || 'USD',
+          remarks: editShipmentForm.remarks || null,
+          notes:
+            editShipmentForm.checkpointNote.trim() ||
+            `Shipment updated to "${editShipmentForm.status}" (${editShipmentForm.transportMode} at ${editShipmentForm.currentLocationName || 'transit hub'}).`,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || `Server returned status ${response.status}`);
+      }
+
+      if (data.parcel) {
+        const updatedShipment = transformBackendParcelToShipment(data.parcel);
+        setShipments((prev) => ({ ...prev, [updatedShipment.id]: updatedShipment }));
+        upsertShipment(updatedShipment);
+      }
+
+      setEditModalOpen(false);
+      showToast(`Consignment ${editShipmentForm.id} updated (${editShipmentForm.status}).`);
+      await loadShipments();
+    } catch (err: any) {
+      if (isAuthSessionError(err)) {
+        showToast('Session expired. Please sign in again.');
+        return;
+      }
+      console.error('Save edited shipment error:', err);
+      showToast(`Failed to update shipment: ${err.message || 'Check server connection.'}`);
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
   // Create Shipment Handler
   const handleCreateShipment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -543,24 +680,14 @@ export default function AdminDashboardPage() {
       }
 
       const parsedPickupIso = newShipment.pickupDate
-        ? new Date(`${newShipment.pickupDate}T12:00:00Z`).toISOString()
+        ? new Date(newShipment.pickupDate).toISOString()
         : new Date().toISOString();
-      const formattedPickupDisplay = new Date(parsedPickupIso).toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        timeZone: 'UTC',
-      });
+      const formattedPickupDisplay = formatScheduleTimestamp(parsedPickupIso);
       const parsedExpectedIso = newShipment.expectedDeliveryDate
-        ? new Date(`${newShipment.expectedDeliveryDate}T12:00:00Z`).toISOString()
+        ? new Date(newShipment.expectedDeliveryDate).toISOString()
         : null;
-      const resolvedEstimatedDelivery = newShipment.expectedDeliveryDate
-        ? new Date(`${newShipment.expectedDeliveryDate}T12:00:00Z`).toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-            timeZone: 'UTC',
-          })
+      const resolvedEstimatedDelivery = parsedExpectedIso
+        ? formatScheduleTimestamp(parsedExpectedIso)
         : (newShipment.eta || 'Pending Schedule');
       const numericFreight = newShipment.totalFreight.trim() !== ''
         ? Number(newShipment.totalFreight.replace(/[^0-9.-]/g, ''))
@@ -608,6 +735,8 @@ export default function AdminDashboardPage() {
         departedAt: formattedPickupDisplay,
         departure_at: parsedPickupIso,
         eta_at: parsedExpectedIso || undefined,
+        auto_eta_enabled: Boolean(newShipment.autoEtaEnabled),
+        manual_pin_override: !newShipment.autoEtaEnabled,
         pieces: newShipment.pieces,
         weight: newShipment.weight,
         serviceLevel: newShipment.serviceLevel,
@@ -654,7 +783,8 @@ export default function AdminDashboardPage() {
         total_freight: resolvedTotalFreight,
         currency: resolvedCurrency,
         remarks: newShipment.remarks || null,
-        auto_eta_enabled: false,
+        auto_eta_enabled: Boolean(newShipment.autoEtaEnabled),
+        manual_pin_override: !newShipment.autoEtaEnabled,
       };
 
       const backendRes = await adminFetch('/parcels', {
@@ -1051,14 +1181,28 @@ export default function AdminDashboardPage() {
                       {/* ETA & Weight */}
                       <td className="px-6 py-4">
                         <div className="space-y-0.5">
-                          <strong className="text-slate-800 block text-xs">{s.eta}</strong>
-                          <span className="text-[10px] text-slate-400 block">{s.weight} ({s.pieces})</span>
+                          <strong className="text-slate-800 block text-xs">
+                            {formatScheduleTimestamp(s.eta_at, s.eta)}
+                          </strong>
+                          <span className="text-[10px] text-slate-400 block">
+                            {calculateProgressPercent(s)}% complete &bull; {s.weight} ({s.pieces})
+                          </span>
                         </div>
                       </td>
 
                       {/* Actions */}
                       <td className="px-6 py-4 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(s)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#2563EB] border border-blue-200 font-bold text-[11px] transition-colors"
+                            title="Edit ETA, status, transport mode, carrier & hub location"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => openLocationAdjuster(s)}
@@ -1648,23 +1792,44 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Pickup / Departure Date</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Departure / Pickup Date &amp; Time</label>
                   <input
-                    type="date"
+                    type="datetime-local"
                     value={newShipment.pickupDate}
                     onChange={(e) => setNewShipment({ ...newShipment, pickupDate: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Expected Delivery Date</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">ETA Date &amp; Time</label>
                   <input
-                    type="date"
+                    type="datetime-local"
                     value={newShipment.expectedDeliveryDate}
                     onChange={(e) => setNewShipment({ ...newShipment, expectedDeliveryDate: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
+              </div>
+
+              {/* Auto-ETA Time-Based Movement Option */}
+              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div>
+                  <span className="text-xs font-bold text-slate-800 block">
+                    Time-Based Auto-ETA Map Movement
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Automatically interpolates map icon from Departure to ETA (paused when On Hold / Customs).
+                  </span>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={newShipment.autoEtaEnabled}
+                    onChange={(e) => setNewShipment({ ...newShipment, autoEtaEnabled: e.target.checked })}
+                    className="rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+                  />
+                  <span>{newShipment.autoEtaEnabled ? 'Auto-ETA ON' : 'Manual Pin Default'}</span>
+                </label>
               </div>
 
               {/* Package / Consignment Description & Remarks */}
@@ -1766,6 +1931,219 @@ export default function AdminDashboardPage() {
           }
         }}
       />
+
+      {/* ===================================================================== */}
+      {/* MODAL 4: EDIT SHIPMENT STAGE, MODE, LOCATION & ETA (OPTION A)         */}
+      {/* ===================================================================== */}
+      {editModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl w-[95vw] max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div className="p-5 sm:p-6 bg-wwil-navy-900 text-white flex items-center justify-between gap-4">
+              <div>
+                <span className="text-xs uppercase font-bold text-[#2563EB] tracking-wider block">
+                  Consignment Stage &amp; Schedule Editor
+                </span>
+                <h3 className="font-display font-bold text-lg text-white">
+                  Edit Shipment {editShipmentForm.id}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditModalOpen(false)}
+                className="w-8 h-8 rounded-lg bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditShipment} className="p-6 space-y-4 overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Status Stage *</label>
+                  <select
+                    value={editShipmentForm.status}
+                    onChange={(e) =>
+                      setEditShipmentForm({
+                        ...editShipmentForm,
+                        status: e.target.value as Shipment['status'],
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  >
+                    <option value="Order Received">Order Received</option>
+                    <option value="In Transit">In Transit</option>
+                    <option value="On Hold / Customs">On Hold / Customs</option>
+                    <option value="Out for Delivery">Out for Delivery</option>
+                    <option value="Delivered">Delivered</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Transport Mode *</label>
+                  <select
+                    value={editShipmentForm.transportMode}
+                    onChange={(e) =>
+                      setEditShipmentForm({ ...editShipmentForm, transportMode: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  >
+                    <option value="Air Freight">Air Freight</option>
+                    <option value="Ocean Freight">Ocean Freight</option>
+                    <option value="Ground Logistics">Ground Logistics</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Carrier Name</label>
+                  <input
+                    type="text"
+                    value={editShipmentForm.carrierName}
+                    onChange={(e) =>
+                      setEditShipmentForm({ ...editShipmentForm, carrierName: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Flight / Vessel / Truck ID</label>
+                  <input
+                    type="text"
+                    value={editShipmentForm.conveyance}
+                    onChange={(e) =>
+                      setEditShipmentForm({ ...editShipmentForm, conveyance: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Current Hub / Transit Location Name
+                </label>
+                <input
+                  type="text"
+                  value={editShipmentForm.currentLocationName}
+                  onChange={(e) =>
+                    setEditShipmentForm({ ...editShipmentForm, currentLocationName: e.target.value })
+                  }
+                  placeholder="e.g. Port of Rotterdam Customs Hub or Final Delivery Address"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Departure / Pickup Date &amp; Time
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={editShipmentForm.departureDateTime}
+                    onChange={(e) =>
+                      setEditShipmentForm({ ...editShipmentForm, departureDateTime: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">ETA Date &amp; Time</label>
+                  <input
+                    type="datetime-local"
+                    value={editShipmentForm.etaDateTime}
+                    onChange={(e) =>
+                      setEditShipmentForm({ ...editShipmentForm, etaDateTime: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div>
+                  <span className="text-xs font-bold text-slate-800 block">
+                    Auto-ETA Marker Movement
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {editShipmentForm.status === 'On Hold / Customs'
+                      ? 'Marker is held in place while status is On Hold / Customs.'
+                      : 'Moves icon smoothly by elapsed time between Departure and ETA.'}
+                  </span>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={editShipmentForm.autoEtaEnabled}
+                    onChange={(e) =>
+                      setEditShipmentForm({ ...editShipmentForm, autoEtaEnabled: e.target.checked })
+                    }
+                    className="rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+                  />
+                  <span>{editShipmentForm.autoEtaEnabled ? 'Auto-ETA ON' : 'Manual Pin Locked'}</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Remarks / Dispatch Note</label>
+                  <textarea
+                    rows={2}
+                    value={editShipmentForm.remarks}
+                    onChange={(e) =>
+                      setEditShipmentForm({ ...editShipmentForm, remarks: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Audit Checkpoint Note (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editShipmentForm.checkpointNote}
+                    onChange={(e) =>
+                      setEditShipmentForm({ ...editShipmentForm, checkpointNote: e.target.value })
+                    }
+                    placeholder="e.g. Cleared customs & handed off to local linehaul carrier"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 flex items-center justify-end gap-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={isSavingEdit}
+                  onClick={() => setEditModalOpen(false)}
+                  className="px-4 py-2 rounded-lg bg-slate-100 text-slate-600 text-xs font-medium hover:bg-slate-200 transition-colors disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingEdit}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs uppercase tracking-wider shadow-md transition-colors disabled:opacity-50"
+                >
+                  {isSavingEdit ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Saving Changes...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-4 h-4" />
+                      <span>Save Shipment Updates</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
     </div>
   );

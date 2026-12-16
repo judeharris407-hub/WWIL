@@ -27,6 +27,7 @@ import {
 import { getApiBaseUrl } from '@/lib/api';
 import ConsignmentManifestDetails from '@/components/tracking/ConsignmentManifestDetails';
 import { downloadShipmentManifestPdf } from '@/utils/manifestPdf';
+import { calculateProgressPercent, formatScheduleTimestamp } from '@/utils/routeInterpolation';
 
 // Dynamically import LiveMap with SSR disabled (mandatory for Leaflet in Next.js)
 const LiveMap = dynamic(() => import('@/components/tracking/LiveMap'), {
@@ -63,6 +64,31 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [liveProgressPct, setLiveProgressPct] = useState<number>(() =>
+    shipment ? calculateProgressPercent(shipment) : 0
+  );
+
+  // Keep live ETA-based route progress percentage synced every 15s with LiveMap
+  useEffect(() => {
+    if (!shipment) {
+      setLiveProgressPct(0);
+      return;
+    }
+    setLiveProgressPct(calculateProgressPercent(shipment));
+    const timer = setInterval(() => {
+      setLiveProgressPct(calculateProgressPercent(shipment));
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [
+    shipment?.id,
+    shipment?.status,
+    shipment?.departure_at,
+    shipment?.eta_at,
+    shipment?.eta,
+    shipment?.auto_eta_enabled,
+    shipment?.manual_pin_override,
+    shipment?.progress_percent,
+  ]);
 
   // Fetch tracking data from Express API with fallback
   const fetchTrackingData = async (trackingCode: string) => {
@@ -504,10 +530,18 @@ export default function TrackingDashboard({ initialTrackingId = '' }: TrackingDa
                     Milestone Status Verification
                   </h2>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="px-3 py-1 rounded-full bg-blue-100 text-[#2563EB] font-bold text-xs uppercase tracking-wider">
                     Current: {shipment.status}
                   </span>
+                  <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 font-mono font-bold text-xs">
+                    Progress: {liveProgressPct}%
+                  </span>
+                  {formatScheduleTimestamp(shipment.eta_at, shipment.eta) !== 'Pending Schedule' && (
+                    <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-xs">
+                      ETA: {formatScheduleTimestamp(shipment.eta_at, shipment.eta)}
+                    </span>
+                  )}
                 </div>
               </div>
 

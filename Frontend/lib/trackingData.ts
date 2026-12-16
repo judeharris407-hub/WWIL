@@ -72,6 +72,7 @@ export interface Shipment {
   departedAt: string;
   departure_at?: string;
   eta_at?: string;
+  progress_percent?: number | null;
   pieces: string;
   weight: string;
   serviceLevel: string;
@@ -544,10 +545,22 @@ export function transformBackendParcelToShipment(parcel: any): Shipment {
     auto_eta_enabled: (parcel.auto_eta_enabled ?? parcel.autoEtaEnabled) === true,
     status,
     statusStep,
-    eta: parcel.estimated_delivery || parcel.estimatedDelivery || parcel.eta || 'Pending Schedule',
+    eta: parcel.eta_at && !isNaN(new Date(parcel.eta_at).getTime())
+      ? new Date(parcel.eta_at).toLocaleString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : (parcel.estimated_delivery || parcel.estimatedDelivery || parcel.eta || 'Pending Schedule'),
     departedAt: formattedDeparture,
     departure_at: parcel.departure_at || parcel.departureAt || parcel.created_at,
     eta_at: parcel.eta_at || parcel.etaAt || undefined,
+    progress_percent:
+      parcel.progress_percent !== undefined && parcel.progress_percent !== null && !isNaN(Number(parcel.progress_percent))
+        ? Number(parcel.progress_percent)
+        : null,
     pieces: parcel.pieces && String(parcel.pieces).trim() !== ''
       ? String(parcel.pieces).trim()
       : (parcel.quantity ? `${parcel.quantity} Units` : '—'),
