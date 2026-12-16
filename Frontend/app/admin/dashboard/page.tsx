@@ -47,7 +47,7 @@ import PlaceAutocomplete, { PlaceResult } from '@/components/admin/PlaceAutocomp
 import { MapPickedLocation } from '@/components/admin/MapPickerModal';
 import { calculateModeAwareRoute } from '@/lib/routing';
 import { calculateLivePosition } from '@/utils/routeInterpolation';
-import { getApiBaseUrl } from '@/lib/api';
+import { getApiBaseUrl, adminFetch, isAuthSessionError, verifyAdminSession } from '@/lib/api';
 
 // Dynamically import AdminLocationMap and MapPickerModal with SSR disabled for Leaflet
 const AdminLocationMap = dynamic(() => import('@/components/admin/AdminLocationMap'), {
@@ -127,15 +127,76 @@ export default function AdminDashboardPage() {
     statusStep: 2 as Shipment['statusStep'],
   });
 
-  // Verify Admin Authentication on Mount
+  // Verify Admin Authentication on Mount, Tab Focus / Visibility Return, and Storage Changes
   useEffect(() => {
-    const session = getAdminSession();
-    if (!session) {
-      router.push('/admin/login');
-      return;
-    }
-    setAdminUser(session);
-    setIsAuthChecking(false);
+    let isMounted = true;
+    let lastVerifyAt = 0;
+
+    const validateSession = async (checkServer = false) => {
+      const session = getAdminSession();
+      if (!session) {
+        if (isMounted) {
+          setAdminUser(null);
+          router.replace('/admin/login?expired=1');
+        }
+        return;
+      }
+
+      if (isMounted) {
+        setAdminUser(session);
+        setIsAuthChecking(false);
+      }
+
+      if (checkServer) {
+        const now = Date.now();
+        if (now - lastVerifyAt < 15000) return;
+        lastVerifyAt = now;
+        const stillValid = await verifyAdminSession();
+        if (!stillValid && isMounted) {
+          setAdminUser(null);
+        }
+      }
+    };
+
+    validateSession(true);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        validateSession(true);
+      }
+    };
+
+    const handleAuthChanged = (e: Event) => {
+      const nextSession = (e as CustomEvent<AdminUser | null>).detail ?? getAdminSession();
+      if (!nextSession && isMounted) {
+        setAdminUser(null);
+        router.replace('/admin/login');
+      } else if (nextSession && isMounted) {
+        setAdminUser(nextSession);
+      }
+    };
+
+    const handleSessionExpired = () => {
+      if (isMounted) {
+        setAdminUser(null);
+        showToast('Session expired. Redirecting to sign in...');
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('wwil:auth-changed', handleAuthChanged);
+    window.addEventListener('wwil:session-expired', handleSessionExpired);
+    window.addEventListener('storage', handleVisibilityOrFocus);
+
+    return () => {
+      isMounted = false;
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('wwil:auth-changed', handleAuthChanged);
+      window.removeEventListener('wwil:session-expired', handleSessionExpired);
+      window.removeEventListener('storage', handleVisibilityOrFocus);
+    };
   }, [router]);
 
   // Load shipments on mount and listen to updates
@@ -193,24 +254,28 @@ export default function AdminDashboardPage() {
   // Status Change Handler (PUT /api/parcels/:id)
   const handleStatusChange = async (id: string, newStatus: Shipment['status']) => {
     const targetShipment = shipments[id];
-    const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment?.dbId || id;
-    const token = (adminUser || getAdminSession())?.token || '';
 
     try {
-      await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
+      const response = await adminFetch(`/parcels/${dbIdentifier}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({
           status: newStatus,
           notes: `Status updated to "${newStatus}" by dispatch controller.`,
         }),
       });
-    } catch (err) {
-      console.warn('API update fallback:', err);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || `Server returned status ${response.status}`);
+      }
+    } catch (err: any) {
+      if (isAuthSessionError(err)) {
+        showToast('Session expired. Please sign in again.');
+        return;
+      }
+      console.error('Status update failed:', err);
+      showToast(`Status update failed: ${err.message || 'Check server connection.'}`);
+      return;
     }
 
     updateShipmentStatus(id, newStatus);
@@ -221,23 +286,27 @@ export default function AdminDashboardPage() {
   // Mode Change Handler (PUT /api/parcels/:id)
   const handleModeChange = async (id: string, newMode: Shipment['type']) => {
     const targetShipment = shipments[id];
-    const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment?.dbId || id;
-    const token = (adminUser || getAdminSession())?.token || '';
 
     try {
-      await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
+      const response = await adminFetch(`/parcels/${dbIdentifier}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({
           transport_mode: newMode === 'Air' ? 'Air Freight' : newMode === 'Ocean' ? 'Ocean Freight' : 'Ground Logistics',
         }),
       });
-    } catch (err) {
-      console.warn('API mode update fallback:', err);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || `Server returned status ${response.status}`);
+      }
+    } catch (err: any) {
+      if (isAuthSessionError(err)) {
+        showToast('Session expired. Please sign in again.');
+        return;
+      }
+      console.error('Mode update failed:', err);
+      showToast(`Mode update failed: ${err.message || 'Check server connection.'}`);
+      return;
     }
 
     updateShipmentMode(id, newMode);
@@ -249,19 +318,24 @@ export default function AdminDashboardPage() {
   const handleDelete = async (id: string) => {
     if (confirm(`Are you sure you want to delete shipment ${id}?`)) {
       const targetShipment = shipments[id];
-      const apiUrl = getApiBaseUrl();
       const dbIdentifier = targetShipment?.dbId || id;
-      const token = (adminUser || getAdminSession())?.token || '';
 
       try {
-        await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
+        const response = await adminFetch(`/parcels/${dbIdentifier}`, {
           method: 'DELETE',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
         });
-      } catch (err) {
-        console.warn('API delete fallback:', err);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.success === false) {
+          throw new Error(data.error || `Server returned status ${response.status}`);
+        }
+      } catch (err: any) {
+        if (isAuthSessionError(err)) {
+          showToast('Session expired. Please sign in again.');
+          return;
+        }
+        console.error('Delete shipment failed:', err);
+        showToast(`Delete failed: ${err.message || 'Check server connection.'}`);
+        return;
       }
 
       deleteShipment(id);
@@ -287,9 +361,7 @@ export default function AdminDashboardPage() {
     if (!activeShipmentId || isSavingPin) return;
 
     const targetShipment = shipments[activeShipmentId];
-    const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment?.dbId || activeShipmentId;
-    const token = (adminUser || getAdminSession())?.token || '';
     const nextLat = Number(editLat);
     const nextLng = Number(editLng);
     if (!Number.isFinite(nextLat) || !Number.isFinite(nextLng)) {
@@ -302,12 +374,8 @@ export default function AdminDashboardPage() {
 
     setIsSavingPin(true);
     try {
-      const response = await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
+      const response = await adminFetch(`/parcels/${dbIdentifier}`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({
           current_lat: nextLat,
           current_lng: nextLng,
@@ -358,9 +426,7 @@ export default function AdminDashboardPage() {
     const originLat = targetShipment.origin.lat;
     const originLng = targetShipment.origin.lng;
     const originName = targetShipment.origin.name;
-    const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment.dbId || activeShipmentId;
-    const token = (adminUser || getAdminSession())?.token || '';
 
     setEditLat(originLat);
     setEditLng(originLng);
@@ -368,12 +434,8 @@ export default function AdminDashboardPage() {
     setIsSavingPin(true);
 
     try {
-      const response = await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
+      const response = await adminFetch(`/parcels/${dbIdentifier}`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({
           current_lat: originLat,
           current_lng: originLng,
@@ -419,18 +481,12 @@ export default function AdminDashboardPage() {
     const targetShipment = shipments[shipmentId];
     if (!targetShipment) return;
 
-    const apiUrl = getApiBaseUrl();
     const dbIdentifier = targetShipment.dbId || shipmentId;
-    const token = (adminUser || getAdminSession())?.token || '';
     setTogglingAutoEtaId(shipmentId);
 
     try {
-      const response = await fetch(`${apiUrl}/parcels/${dbIdentifier}`, {
+      const response = await adminFetch(`/parcels/${dbIdentifier}`, {
         method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify({
           auto_eta_enabled: enableAutoEta,
           manual_pin_override: !enableAutoEta,
@@ -569,10 +625,6 @@ export default function AdminDashboardPage() {
       };
 
       // Connect to live Express endpoint: POST /api/parcels
-      const apiUrl = getApiBaseUrl();
-      const session = adminUser || getAdminSession();
-      const token = session?.token || '';
-
       const payload = {
         tracking_number: newShipment.id.trim().toUpperCase(),
         sender_name: newShipment.senderName,
@@ -605,12 +657,8 @@ export default function AdminDashboardPage() {
         auto_eta_enabled: false,
       };
 
-      const backendRes = await fetch(`${apiUrl}/parcels`, {
+      const backendRes = await adminFetch('/parcels', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
         body: JSON.stringify(payload),
       });
 

@@ -24,7 +24,15 @@ function verifyAdminToken(req, res, next) {
     });
   }
 
-  const token = authHeader.split(' ')[1];
+  const token = authHeader.split(' ')[1]?.trim();
+
+  if (!token) {
+    return res.status(401).json({
+      success: false,
+      code: 'TOKEN_MISSING',
+      error: 'Unauthorized: Operations administrator token is required to access this resource.',
+    });
+  }
 
   try {
     // Support development/demo authorization tokens
@@ -42,9 +50,13 @@ function verifyAdminToken(req, res, next) {
     req.user = decoded;
     return next();
   } catch (error) {
+    const isExpired = error && error.name === 'TokenExpiredError';
     return res.status(401).json({
       success: false,
-      error: 'Unauthorized: Invalid or expired administrator session token.',
+      code: isExpired ? 'TOKEN_EXPIRED' : 'INVALID_TOKEN',
+      error: isExpired
+        ? 'Unauthorized: Administrator session has expired. Please sign in again.'
+        : 'Unauthorized: Invalid administrator session token.',
     });
   }
 }

@@ -626,7 +626,7 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
   y += cargoBoxH + 4.5;
 
   // =========================================================================
-  // 6. CURRENT / LATEST STATUS BLOCK ONLY (NO HISTORICAL CHECKPOINT LOGS)
+  // 6. CURRENT / LATEST STATUS BLOCK ONLY (STRICTLY ALIGNED GRID, NO LOGS)
   // =========================================================================
   const latestCp = getLatestCheckpoint(shipment);
   const {
@@ -636,12 +636,32 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
     remarksLabel: latestRemarksLabel,
   } = resolveConsistentLatestStatusInfo(shipment, latestCp);
 
+  const statusHeaderH = 7.5;
+  const statusColWidths = [46, 88, contentWidth - 46 - 88]; // Sums to 184mm (contentWidth)
+  const statusCells = [
+    { label: 'Latest Status', value: latestStatusLabel, color: statusPalette.text, fontSize: 8.4 },
+    { label: 'Current Location', value: latestLocationLabel, color: NAVY, fontSize: 8.4 },
+    { label: 'Timestamp / Updated', value: latestTimeLabel, color: SLATE_700, fontSize: 8.0 },
+  ];
+
+  // Measure Row 1 with the exact bold font & size used during rendering
+  let row1MaxLines = 1;
+  const measuredStatusCells = statusCells.map((cell, idx) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(cell.fontSize);
+    const lines = doc.splitTextToSize(cell.value, statusColWidths[idx] - 7) as string[];
+    if (lines.length > row1MaxLines) row1MaxLines = lines.length;
+    return { ...cell, lines };
+  });
+  const statusRow1H = Math.max(12.5, 5.4 + row1MaxLines * 3.8 + 2.5);
+
+  // Measure Row 2 (Latest Remarks / Dispatch Note) with exact normal 8.2pt font
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.2);
-  const remarksLines = doc.splitTextToSize(latestRemarksLabel, contentWidth - 10) as string[];
-  const locLines = doc.splitTextToSize(latestLocationLabel, contentWidth / 2 - 8) as string[];
-  const topRowH = Math.max(10, 4 + locLines.length * 3.8);
-  const latestCardH = 8 + topRowH + 5 + remarksLines.length * 3.9 + 4;
+  const remarksLines = doc.splitTextToSize(latestRemarksLabel, contentWidth - 7) as string[];
+  const statusRow2H = Math.max(12.5, 5.4 + remarksLines.length * 3.9 + 2.6);
+
+  const latestCardH = statusHeaderH + statusRow1H + statusRow2H;
 
   ensureSpace(latestCardH + 4);
 
@@ -652,50 +672,52 @@ export function downloadShipmentManifestPdf(shipment: Shipment): string {
 
   // Header bar for Latest Status
   doc.setFillColor(...COBALT);
-  doc.roundedRect(margin, y, contentWidth, 7.2, 2, 2, 'F');
-  doc.rect(margin, y + 5, contentWidth, 2.2, 'F');
+  doc.roundedRect(margin, y, contentWidth, statusHeaderH, 2, 2, 'F');
+  doc.rect(margin, y + statusHeaderH - 2.5, contentWidth, 2.5, 'F');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
+  doc.setFontSize(8.2);
   doc.setTextColor(...WHITE);
-  doc.text('CURRENT / LATEST SHIPMENT STATUS', margin + 4, y + 4.9);
+  doc.text('CURRENT / LATEST SHIPMENT STATUS', margin + 3.5, y + 5.1);
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.2);
-  doc.text(`Updated: ${latestTimeLabel}`, margin + contentWidth - 4, y + 4.9, { align: 'right' });
+  // Row 1: 3-column aligned cells (Latest Status | Current Location | Timestamp)
+  const row1Y = y + statusHeaderH;
+  let colCursorX = margin;
+  measuredStatusCells.forEach((cell, idx) => {
+    if (idx > 0) {
+      doc.setDrawColor(...SLATE_200);
+      doc.setLineWidth(0.25);
+      doc.line(colCursorX, row1Y, colCursorX, row1Y + statusRow1H);
+    }
 
-  const innerY = y + 11.2;
-  // Status & Location side-by-side inside latest status card
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5);
-  doc.setTextColor(...SLATE_500);
-  doc.text('LATEST STATUS', margin + 4.5, innerY);
-  doc.text('CURRENT LOCATION', margin + contentWidth / 2, innerY);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(...SLATE_500);
+    doc.text(cell.label.toUpperCase(), colCursorX + 3.5, row1Y + 4.1);
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(...statusPalette.text);
-  doc.text(latestStatusLabel, margin + 4.5, innerY + 4.3);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(cell.fontSize);
+    doc.setTextColor(...cell.color);
+    doc.text(cell.lines, colCursorX + 3.5, row1Y + 8.3);
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.4);
-  doc.setTextColor(...NAVY);
-  doc.text(locLines, margin + contentWidth / 2, innerY + 4.3);
+    colCursorX += statusColWidths[idx];
+  });
 
-  const remY = innerY + topRowH + 2;
+  // Row 2: Full-width Latest Remarks / Dispatch Note aligned with left margin
+  const row2Y = row1Y + statusRow1H;
   doc.setDrawColor(...SLATE_200);
-  doc.setLineWidth(0.2);
-  doc.line(margin + 4, remY - 2.5, margin + contentWidth - 4, remY - 2.5);
+  doc.setLineWidth(0.25);
+  doc.line(margin, row2Y, margin + contentWidth, row2Y);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(6.5);
   doc.setTextColor(...SLATE_500);
-  doc.text('LATEST REMARKS / DISPATCH NOTE', margin + 4.5, remY + 1);
+  doc.text('LATEST REMARKS / DISPATCH NOTE', margin + 3.5, row2Y + 4.1);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.2);
   doc.setTextColor(...SLATE_700);
-  doc.text(remarksLines, margin + 4.5, remY + 4.8);
+  doc.text(remarksLines, margin + 3.5, row2Y + 8.3);
 
   // =========================================================================
   // 7. FOOTER (ALL PAGES)

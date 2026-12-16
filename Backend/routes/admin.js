@@ -11,6 +11,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
 const { validateBody, adminLoginSchema } = require('../middleware/validators');
+const { verifyAdminToken } = require('../middleware/auth');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'transglobe_operations_jwt_secret_key_2026';
@@ -121,6 +122,17 @@ router.post('/login', validateBody(adminLoginSchema), async (req, res) => {
       error: 'Internal server error during administrator authentication.',
     });
   }
+});
+
+/**
+ * GET /api/admin/verify
+ * Verify whether the current Bearer token is still valid and unexpired
+ */
+router.get('/verify', verifyAdminToken, (req, res) => {
+  return res.status(200).json({
+    success: true,
+    user: req.user,
+  });
 });
 
 module.exports = router;

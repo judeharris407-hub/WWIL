@@ -26,10 +26,18 @@ export default function AdminLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [rememberTerminal, setRememberTerminal] = useState(true);
 
-  // If already logged in, redirect straight to dashboard
+  // Check if redirected due to expired session; otherwise redirect straight to dashboard if valid
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('expired') === '1') {
+        setSessionExpiredNotice(true);
+      }
+    }
+
     const session = getAdminSession();
     if (session) {
       router.push('/admin/dashboard');
@@ -95,6 +103,14 @@ export default function AdminLoginPage() {
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md relative z-10 px-4">
         <div className="bg-slate-900/90 backdrop-blur-xl border border-slate-800 rounded-3xl p-7 sm:p-9 shadow-2xl space-y-6">
           
+          {/* Session Expired Notice */}
+          {sessionExpiredNotice && !error && (
+            <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+              <span>Your administrator session expired due to inactivity. Please sign in again to continue.</span>
+            </div>
+          )}
+
           {/* Error Banner */}
           {error && (
             <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
