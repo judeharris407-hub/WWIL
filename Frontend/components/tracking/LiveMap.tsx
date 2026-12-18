@@ -5,8 +5,8 @@ import { MapContainer, TileLayer, Marker, Popup, Tooltip, Polyline, useMap } fro
 import L from 'leaflet';
 import { Layers, Plane, Ship, Truck } from 'lucide-react';
 import { Shipment } from '@/lib/trackingData';
-import { calculateModeAwareRoute, RouteLegs, normalizeTransportMode } from '@/lib/routing';
-import { calculateLivePosition } from '@/utils/routeInterpolation';
+import { calculateModeAwareRoute, RouteLegs, normalizeTransportMode, splitRouteAtCurrentPosition } from '@/lib/routing';
+import { calculateLivePosition, calculateLiveProgress, interpolateAlongPolyline } from '@/utils/routeInterpolation';
 
 // Component to dynamically fit map bounds to route and keep Leaflet sized accurately
 function MapController({ coords }: { coords: [number, number][] }) {
@@ -84,14 +84,50 @@ export default function LiveMap({ shipment }: LiveMapProps) {
     return [pos.lat, pos.lng];
   });
 
-  // Client-side 15-second interval: recalculates marker position locally without database hits or log entries
+  // Determine normalized active transport mode
+  const activeMode = useMemo(() => {
+    const raw = (
+      (shipment as any).transport_mode ||
+      shipment.transportMode ||
+      shipment.type ||
+      ''
+    ).toString();
+    return normalizeTransportMode(raw);
+  }, [shipment.transportMode, (shipment as any).transport_mode, shipment.type]);
+
+  const normalizedStatusLower = (shipment.status || '').toString().trim().toLowerCase();
+  const isAutoEtaInterpolating =
+    shipment.auto_eta_enabled === true &&
+    shipment.manual_pin_override !== true &&
+    (normalizedStatusLower === 'in transit' || normalizedStatusLower === 'out for delivery');
+
+  const [routeData, setRouteData] = useState<RouteLegs>({
+    fullRoute: [],
+    completedLeg: [],
+    remainingLeg: [],
+    isHighway: false,
+    mode: activeMode,
+  });
+  const [isLoadingRoute, setIsLoadingRoute] = useState(false);
+
+  // Sync live marker coordinates (following OSRM road / maritime geometry when Auto-ETA is ON)
   useEffect(() => {
-    const pos = calculateLivePosition(shipment);
-    setLiveCoords([pos.lat, pos.lng]);
+    const computeSyncedCoords = (): [number, number] => {
+      if (isAutoEtaInterpolating && routeData.fullRoute.length >= 2 && (activeMode === 'Ground' || activeMode === 'Ocean')) {
+        const progress = calculateLiveProgress(shipment);
+        const onRoute = interpolateAlongPolyline(routeData.fullRoute, progress);
+        if (onRoute) {
+          return [onRoute.lat, onRoute.lng];
+        }
+      }
+      const pos = calculateLivePosition(shipment);
+      return [pos.lat, pos.lng];
+    };
+
+    setLiveCoords(computeSyncedCoords());
 
     const timer = setInterval(() => {
-      const updated = calculateLivePosition(shipment);
-      setLiveCoords([updated.lat, updated.lng]);
+      setLiveCoords(computeSyncedCoords());
     }, 15000);
 
     return () => clearInterval(timer);
@@ -110,18 +146,23 @@ export default function LiveMap({ shipment }: LiveMapProps) {
     shipment.currentLocation.lng,
     shipment.manual_pin_override,
     shipment.auto_eta_enabled,
+    activeMode,
+    isAutoEtaInterpolating,
+    routeData.fullRoute,
   ]);
 
-  const [routeData, setRouteData] = useState<RouteLegs>({
-    fullRoute: [],
-    completedLeg: [],
-    remainingLeg: [],
-    isHighway: false,
-    mode: normalizeTransportMode(shipment.type),
-  });
-  const [isLoadingRoute, setIsLoadingRoute] = useState(false);
+  // Keep completed/remaining route leg split synced locally with liveCoords when moving along Auto-ETA
+  useEffect(() => {
+    if (!isAutoEtaInterpolating || routeData.fullRoute.length < 2) return;
+    const split = splitRouteAtCurrentPosition(routeData.fullRoute, liveCoords, shipment.status);
+    setRouteData((prev) => ({
+      ...prev,
+      completedLeg: split.completedLeg,
+      remainingLeg: split.remainingLeg,
+    }));
+  }, [liveCoords[0], liveCoords[1], isAutoEtaInterpolating, shipment.status]);
 
-  // Compute mode-aware route path asynchronously
+  // Compute mode-aware base route path asynchronously when route endpoints or mode change
   useEffect(() => {
     let isCancelled = false;
 
@@ -130,8 +171,8 @@ export default function LiveMap({ shipment }: LiveMapProps) {
       const computed = await calculateModeAwareRoute({
         origin: [shipment.origin.lat, shipment.origin.lng],
         destination: [shipment.destination.lat, shipment.destination.lng],
-        current: liveCoords,
-        transportMode: (shipment as any).transport_mode || shipment.type,
+        current: isAutoEtaInterpolating ? undefined : [shipment.currentLocation.lat, shipment.currentLocation.lng],
+        transportMode: (shipment as any).transport_mode || shipment.transportMode || shipment.type,
         status: shipment.status,
         existingRoute: shipment.routeCoordinates,
       });
@@ -153,23 +194,14 @@ export default function LiveMap({ shipment }: LiveMapProps) {
     shipment.origin.lng,
     shipment.destination.lat,
     shipment.destination.lng,
-    liveCoords[0],
-    liveCoords[1],
+    shipment.currentLocation.lat,
+    shipment.currentLocation.lng,
     shipment.type,
+    shipment.transportMode,
+    (shipment as any).transport_mode,
     shipment.status,
-    shipment.routeCoordinates,
+    isAutoEtaInterpolating,
   ]);
-
-  // Determine normalized active transport mode
-  const activeMode = useMemo(() => {
-    const raw = (
-      (shipment as any).transport_mode || 
-      (shipment as any).transportMode || 
-      shipment.type || 
-      ''
-    ).toString();
-    return normalizeTransportMode(raw);
-  }, [shipment]);
 
   // 1. Origin Marker Icon (Cobalt Blue Badge with MapPin)
   const originIcon = useMemo(() => {

@@ -80,7 +80,10 @@ export default function AdminDashboardPage() {
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
-  const [mapPickerTarget, setMapPickerTarget] = useState<'origin' | 'destination' | null>(null);
+  const [mapPickerContext, setMapPickerContext] = useState<{
+    modal: 'create' | 'edit';
+    field: 'origin' | 'destination';
+  } | null>(null);
   const [activeShipmentId, setActiveShipmentId] = useState<string | null>(null);
   const [isCreatingShipment, setIsCreatingShipment] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -94,17 +97,28 @@ export default function AdminDashboardPage() {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
 
-  // Edit Shipment Form State (Option A mid-transit updates on a single tracking ID)
+  // Edit Shipment Form State (Option A mid-transit & multi-leg updates on a single tracking ID)
   const [editShipmentForm, setEditShipmentForm] = useState({
     id: '',
     status: 'In Transit' as Shipment['status'],
     transportMode: 'Air Freight',
     carrierName: '',
     conveyance: '',
+    originName: '',
+    originPortCode: 'HUB',
+    originCountry: '',
+    originLat: 50.0,
+    originLng: 8.0,
+    destName: '',
+    destPortCode: 'HUB',
+    destCountry: '',
+    destLat: 40.0,
+    destLng: -74.0,
     currentLocationName: '',
     departureDateTime: '',
     etaDateTime: '',
     autoEtaEnabled: false,
+    resetMarkerToOrigin: false,
     weight: '',
     pieces: '',
     paymentMode: 'Bank Transfer',
@@ -549,6 +563,16 @@ export default function AdminDashboardPage() {
     }
   };
 
+  const formatCompoundAddress = (name: string, country: string): string => {
+    const cleanName = name.trim();
+    const cleanCountry = country.trim();
+    if (!cleanCountry) return cleanName;
+    if (cleanName.toLowerCase().endsWith(`, ${cleanCountry.toLowerCase()}`)) {
+      return cleanName;
+    }
+    return cleanName ? `${cleanName}, ${cleanCountry}` : cleanCountry;
+  };
+
   // Open Edit Consignment Stage & Schedule Modal
   const openEditModal = (s: Shipment) => {
     const parsedEtaIso =
@@ -558,17 +582,49 @@ export default function AdminDashboardPage() {
         ? new Date(s.eta).toISOString()
         : '';
 
+    const splitAddr = (fullAddr: string, fallbackCountry: string) => {
+      const parts = (fullAddr || '')
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length > 1) {
+        const lastPart = parts[parts.length - 1];
+        return {
+          name: parts.slice(0, -1).join(', '),
+          country: lastPart,
+        };
+      }
+      return {
+        name: fullAddr || '',
+        country: fallbackCountry || '',
+      };
+    };
+
+    const parsedOrigin = splitAddr(s.origin.name, s.origin.country);
+    const parsedDest = splitAddr(s.destination.name, s.destination.country);
+
     setActiveShipmentId(s.id);
     setEditShipmentForm({
       id: s.id,
       status: s.status,
-      transportMode: s.transportMode || (s.type === 'Air' ? 'Air Freight' : s.type === 'Ocean' ? 'Ocean Freight' : 'Ground Logistics'),
+      transportMode: s.transportMode || (s.type === 'Air' ? 'Air Freight' : s.type === 'Ocean' ? 'Ocean Freight' : 'Ground / Road Freight'),
       carrierName: s.carrier || '',
       conveyance: s.conveyance || '',
+      originName: parsedOrigin.name,
+      originPortCode: s.origin.portCode || 'HUB',
+      originCountry: parsedOrigin.country,
+      originLat: Number(s.origin.lat),
+      originLng: Number(s.origin.lng),
+      destName: parsedDest.name,
+      destPortCode: s.destination.portCode || 'HUB',
+      destCountry: parsedDest.country,
+      destLat: Number(s.destination.lat),
+      destLng: Number(s.destination.lng),
       currentLocationName: s.currentLocation?.name || s.origin.name,
       departureDateTime: toDateTimeLocalValue(s.departure_at || new Date().toISOString()),
       etaDateTime: parsedEtaIso ? toDateTimeLocalValue(parsedEtaIso) : '',
       autoEtaEnabled: Boolean(s.auto_eta_enabled),
+      resetMarkerToOrigin: false,
       weight: s.weight || '',
       pieces: s.pieces && s.pieces !== '—' ? s.pieces : '',
       paymentMode: s.paymentMode || 'Bank Transfer',
@@ -580,7 +636,7 @@ export default function AdminDashboardPage() {
     setEditModalOpen(true);
   };
 
-  // Save Edited Shipment Details / Stage / ETA (PUT /api/parcels/:id)
+  // Save Edited Shipment Details / Leg Handoff / ETA (PUT /api/parcels/:id)
   const handleSaveEditShipment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editShipmentForm.id || isSavingEdit) return;
@@ -602,31 +658,82 @@ export default function AdminDashboardPage() {
         : NaN;
     const resolvedFreight = Number.isFinite(numericFreight) ? numericFreight : null;
 
+    const originAddress = formatCompoundAddress(editShipmentForm.originName, editShipmentForm.originCountry);
+    const destAddress = formatCompoundAddress(editShipmentForm.destName, editShipmentForm.destCountry);
+    const originLatNum = Number(editShipmentForm.originLat);
+    const originLngNum = Number(editShipmentForm.originLng);
+    const destLatNum = Number(editShipmentForm.destLat);
+    const destLngNum = Number(editShipmentForm.destLng);
+
+    const originChanged = Boolean(
+      targetShipment &&
+        (originAddress !== targetShipment.origin.name ||
+          Math.abs(originLatNum - targetShipment.origin.lat) > 1e-5 ||
+          Math.abs(originLngNum - targetShipment.origin.lng) > 1e-5)
+    );
+    const destChanged = Boolean(
+      targetShipment &&
+        (destAddress !== targetShipment.destination.name ||
+          Math.abs(destLatNum - targetShipment.destination.lat) > 1e-5 ||
+          Math.abs(destLngNum - targetShipment.destination.lng) > 1e-5)
+    );
+    const modeChanged = Boolean(
+      targetShipment &&
+        editShipmentForm.transportMode !==
+          (targetShipment.transportMode ||
+            (targetShipment.type === 'Air'
+              ? 'Air Freight'
+              : targetShipment.type === 'Ocean'
+              ? 'Ocean Freight'
+              : 'Ground Logistics'))
+    );
+    const shouldResetMarker =
+      (editShipmentForm.resetMarkerToOrigin || originChanged) &&
+      Number.isFinite(originLatNum) &&
+      Number.isFinite(originLngNum);
+
+    const resolvedDefaultNote = modeChanged
+      ? `Arrived at ${editShipmentForm.currentLocationName || editShipmentForm.originName}; handed off to ${editShipmentForm.transportMode} (${editShipmentForm.carrierName || 'regional carrier'}) toward ${destAddress}.`
+      : originChanged || destChanged
+      ? `Leg route updated (${editShipmentForm.transportMode}): ${originAddress} -> ${destAddress}.`
+      : `Shipment updated to "${editShipmentForm.status}" (${editShipmentForm.transportMode} at ${editShipmentForm.currentLocationName || originAddress}).`;
+
+    const requestBody: Record<string, any> = {
+      status: editShipmentForm.status,
+      transport_mode: editShipmentForm.transportMode,
+      carrier_name: editShipmentForm.carrierName || null,
+      vessel_or_flight: editShipmentForm.conveyance || null,
+      origin_address: originAddress || null,
+      origin_lat: Number.isFinite(originLatNum) ? originLatNum : null,
+      origin_lng: Number.isFinite(originLngNum) ? originLngNum : null,
+      destination_address: destAddress || null,
+      dest_lat: Number.isFinite(destLatNum) ? destLatNum : null,
+      dest_lng: Number.isFinite(destLngNum) ? destLngNum : null,
+      current_location_name: editShipmentForm.currentLocationName || editShipmentForm.originName || null,
+      departure_at: departureIso,
+      eta_at: etaIso,
+      estimated_delivery: formattedEta,
+      auto_eta_enabled: editShipmentForm.autoEtaEnabled,
+      manual_pin_override: !editShipmentForm.autoEtaEnabled,
+      weight_kg: editShipmentForm.weight || null,
+      pieces: editShipmentForm.pieces || null,
+      payment_mode: editShipmentForm.paymentMode || null,
+      total_freight: resolvedFreight,
+      currency: editShipmentForm.currency || 'USD',
+      remarks: editShipmentForm.remarks || null,
+      notes: editShipmentForm.checkpointNote.trim() || resolvedDefaultNote,
+    };
+
+    if (shouldResetMarker) {
+      requestBody.current_lat = originLatNum;
+      requestBody.current_lng = originLngNum;
+    }
+
     setIsSavingEdit(true);
     try {
       const response = await adminFetch(`/parcels/${dbIdentifier}`, {
         method: 'PUT',
-        body: JSON.stringify({
-          status: editShipmentForm.status,
-          transport_mode: editShipmentForm.transportMode,
-          carrier_name: editShipmentForm.carrierName || null,
-          vessel_or_flight: editShipmentForm.conveyance || null,
-          current_location_name: editShipmentForm.currentLocationName || null,
-          departure_at: departureIso,
-          eta_at: etaIso,
-          estimated_delivery: formattedEta,
-          auto_eta_enabled: editShipmentForm.autoEtaEnabled,
-          manual_pin_override: !editShipmentForm.autoEtaEnabled,
-          weight_kg: editShipmentForm.weight || null,
-          pieces: editShipmentForm.pieces || null,
-          payment_mode: editShipmentForm.paymentMode || null,
-          total_freight: resolvedFreight,
-          currency: editShipmentForm.currency || 'USD',
-          remarks: editShipmentForm.remarks || null,
-          notes:
-            editShipmentForm.checkpointNote.trim() ||
-            `Shipment updated to "${editShipmentForm.status}" (${editShipmentForm.transportMode} at ${editShipmentForm.currentLocationName || 'transit hub'}).`,
-        }),
+        body: JSON.stringify(requestBody),
       });
 
       const data = await response.json().catch(() => ({}));
@@ -1629,7 +1736,7 @@ export default function AdminDashboardPage() {
                   value={newShipment.originName}
                   placeholder="Type origin city, maritime port, or cargo hub..."
                   required
-                  onPickOnMap={() => setMapPickerTarget('origin')}
+                  onPickOnMap={() => setMapPickerContext({ modal: 'create', field: 'origin' })}
                   onSelect={(place: PlaceResult) => {
                     setNewShipment((prev) => ({
                       ...prev,
@@ -1657,7 +1764,7 @@ export default function AdminDashboardPage() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setMapPickerTarget('origin')}
+                    onClick={() => setMapPickerContext({ modal: 'create', field: 'origin' })}
                     className="text-[11px] text-[#2563EB] hover:text-[#1D4ED8] font-semibold ml-auto flex items-center gap-1 hover:underline"
                   >
                     <MapPin className="w-3 h-3 text-[#2563EB]" />
@@ -1673,7 +1780,7 @@ export default function AdminDashboardPage() {
                   value={newShipment.destName}
                   placeholder="Type destination city, port, or hub..."
                   required
-                  onPickOnMap={() => setMapPickerTarget('destination')}
+                  onPickOnMap={() => setMapPickerContext({ modal: 'create', field: 'destination' })}
                   onSelect={(place: PlaceResult) => {
                     setNewShipment((prev) => ({
                       ...prev,
@@ -1701,7 +1808,7 @@ export default function AdminDashboardPage() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setMapPickerTarget('destination')}
+                    onClick={() => setMapPickerContext({ modal: 'create', field: 'destination' })}
                     className="text-[11px] text-[#2563EB] hover:text-[#1D4ED8] font-semibold ml-auto flex items-center gap-1 hover:underline"
                   >
                     <MapPin className="w-3 h-3 text-[#2563EB]" />
@@ -1898,17 +2005,88 @@ export default function AdminDashboardPage() {
       {/* MODAL 3: INTERACTIVE LEAFLET MAP PICKER FOR ORIGIN / DESTINATION     */}
       {/* ===================================================================== */}
       <MapPickerModal
-        isOpen={mapPickerTarget !== null}
-        targetType={mapPickerTarget || 'origin'}
-        title={mapPickerTarget === 'origin' ? 'Pick Origin Terminal on Map' : 'Pick Destination Hub on Map'}
-        initialLat={mapPickerTarget === 'origin' ? newShipment.originLat : newShipment.destLat}
-        initialLng={mapPickerTarget === 'origin' ? newShipment.originLng : newShipment.destLng}
-        initialName={mapPickerTarget === 'origin' ? newShipment.originName : newShipment.destName}
-        initialPortCode={mapPickerTarget === 'origin' ? newShipment.originPortCode : newShipment.destPortCode}
-        initialCountry={mapPickerTarget === 'origin' ? newShipment.originCountry : newShipment.destCountry}
-        onClose={() => setMapPickerTarget(null)}
+        isOpen={mapPickerContext !== null}
+        targetType={mapPickerContext?.field || 'origin'}
+        title={
+          mapPickerContext?.field === 'origin'
+            ? 'Pick Origin Hub / Airport on Map'
+            : 'Pick Destination Town / Hub on Map'
+        }
+        initialLat={
+          mapPickerContext?.modal === 'edit'
+            ? mapPickerContext.field === 'origin'
+              ? editShipmentForm.originLat
+              : editShipmentForm.destLat
+            : mapPickerContext?.field === 'origin'
+            ? newShipment.originLat
+            : newShipment.destLat
+        }
+        initialLng={
+          mapPickerContext?.modal === 'edit'
+            ? mapPickerContext.field === 'origin'
+              ? editShipmentForm.originLng
+              : editShipmentForm.destLng
+            : mapPickerContext?.field === 'origin'
+            ? newShipment.originLng
+            : newShipment.destLng
+        }
+        initialName={
+          mapPickerContext?.modal === 'edit'
+            ? mapPickerContext.field === 'origin'
+              ? editShipmentForm.originName
+              : editShipmentForm.destName
+            : mapPickerContext?.field === 'origin'
+            ? newShipment.originName
+            : newShipment.destName
+        }
+        initialPortCode={
+          mapPickerContext?.modal === 'edit'
+            ? mapPickerContext.field === 'origin'
+              ? editShipmentForm.originPortCode
+              : editShipmentForm.destPortCode
+            : mapPickerContext?.field === 'origin'
+            ? newShipment.originPortCode
+            : newShipment.destPortCode
+        }
+        initialCountry={
+          mapPickerContext?.modal === 'edit'
+            ? mapPickerContext.field === 'origin'
+              ? editShipmentForm.originCountry
+              : editShipmentForm.destCountry
+            : mapPickerContext?.field === 'origin'
+            ? newShipment.originCountry
+            : newShipment.destCountry
+        }
+        onClose={() => setMapPickerContext(null)}
         onConfirm={(result: MapPickedLocation) => {
-          if (mapPickerTarget === 'origin') {
+          if (mapPickerContext?.modal === 'edit') {
+            if (mapPickerContext.field === 'origin') {
+              setEditShipmentForm((prev) => ({
+                ...prev,
+                originName: result.name,
+                originPortCode: result.portCode,
+                originCountry: result.country,
+                originLat: result.lat,
+                originLng: result.lng,
+                currentLocationName: result.name,
+                resetMarkerToOrigin: true,
+              }));
+              showToast(`Leg origin updated to ${result.name} (${result.lat.toFixed(2)}°, ${result.lng.toFixed(2)}°)`);
+            } else {
+              setEditShipmentForm((prev) => ({
+                ...prev,
+                destName: result.name,
+                destPortCode: result.portCode,
+                destCountry: result.country,
+                destLat: result.lat,
+                destLng: result.lng,
+              }));
+              showToast(`Leg destination updated to ${result.name} (${result.lat.toFixed(2)}°, ${result.lng.toFixed(2)}°)`);
+            }
+            return;
+          }
+
+          if (mapPickerContext?.field === 'origin') {
             setNewShipment((prev) => ({
               ...prev,
               originName: result.name,
@@ -1918,7 +2096,7 @@ export default function AdminDashboardPage() {
               originLng: result.lng,
             }));
             showToast(`Origin location set to ${result.name} (${result.lat.toFixed(2)}°, ${result.lng.toFixed(2)}°)`);
-          } else if (mapPickerTarget === 'destination') {
+          } else if (mapPickerContext?.field === 'destination') {
             setNewShipment((prev) => ({
               ...prev,
               destName: result.name,
@@ -1937,11 +2115,11 @@ export default function AdminDashboardPage() {
       {/* ===================================================================== */}
       {editModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl w-[95vw] max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+          <div className="bg-white rounded-2xl w-[95vw] max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
             <div className="p-5 sm:p-6 bg-wwil-navy-900 text-white flex items-center justify-between gap-4">
               <div>
                 <span className="text-xs uppercase font-bold text-[#2563EB] tracking-wider block">
-                  Consignment Stage &amp; Schedule Editor
+                  Consignment Stage &amp; Multi-Leg Route Editor
                 </span>
                 <h3 className="font-display font-bold text-lg text-white">
                   Edit Shipment {editShipmentForm.id}
@@ -1983,14 +2161,175 @@ export default function AdminDashboardPage() {
                   <select
                     value={editShipmentForm.transportMode}
                     onChange={(e) =>
-                      setEditShipmentForm({ ...editShipmentForm, transportMode: e.target.value })
+                      setEditShipmentForm((prev) => ({
+                        ...prev,
+                        transportMode: e.target.value,
+                        resetMarkerToOrigin: prev.resetMarkerToOrigin || e.target.value !== prev.transportMode,
+                      }))
                     }
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#2563EB]"
                   >
                     <option value="Air Freight">Air Freight</option>
                     <option value="Ocean Freight">Ocean Freight</option>
-                    <option value="Ground Logistics">Ground Logistics</option>
+                    <option value="Ground / Road Freight">Ground / Road Freight</option>
+                    {editShipmentForm.transportMode === 'Ground Logistics' && (
+                      <option value="Ground Logistics">Ground Logistics</option>
+                    )}
                   </select>
+                </div>
+              </div>
+
+              {/* Editable Leg Origin Location / Hub */}
+              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
+                <PlaceAutocomplete
+                  label="Origin Location / Hub (Start of Active Leg)"
+                  value={editShipmentForm.originName}
+                  placeholder="Type airport, hub, or town to start leg..."
+                  required
+                  onPickOnMap={() => setMapPickerContext({ modal: 'edit', field: 'origin' })}
+                  onSelect={(place: PlaceResult) => {
+                    setEditShipmentForm((prev) => ({
+                      ...prev,
+                      originName: place.name,
+                      originPortCode: place.portCode,
+                      originCountry: place.country,
+                      originLat: place.lat,
+                      originLng: place.lng,
+                      currentLocationName: place.name,
+                      resetMarkerToOrigin: true,
+                    }));
+                  }}
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs pt-1 items-center">
+                  <div>
+                    <span className="text-[11px] font-semibold text-slate-500 block mb-0.5">Origin Country / Region</span>
+                    <input
+                      type="text"
+                      value={editShipmentForm.originCountry}
+                      onChange={(e) =>
+                        setEditShipmentForm((prev) => ({ ...prev, originCountry: e.target.value }))
+                      }
+                      placeholder="Country"
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-semibold text-slate-500 block mb-0.5">Origin Latitude</span>
+                    <input
+                      type="number"
+                      step="any"
+                      value={editShipmentForm.originLat}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        if (Number.isFinite(val)) {
+                          setEditShipmentForm((prev) => ({ ...prev, originLat: val, resetMarkerToOrigin: true }));
+                        }
+                      }}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded font-mono text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-0.5">
+                      <span className="text-[11px] font-semibold text-slate-500">Origin Longitude</span>
+                      <button
+                        type="button"
+                        onClick={() => setMapPickerContext({ modal: 'edit', field: 'origin' })}
+                        className="text-[11px] text-[#2563EB] hover:text-[#1D4ED8] font-semibold flex items-center gap-1 hover:underline"
+                      >
+                        <MapPin className="w-3 h-3 text-[#2563EB]" />
+                        Pick on Map
+                      </button>
+                    </div>
+                    <input
+                      type="number"
+                      step="any"
+                      value={editShipmentForm.originLng}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        if (Number.isFinite(val)) {
+                          setEditShipmentForm((prev) => ({ ...prev, originLng: val, resetMarkerToOrigin: true }));
+                        }
+                      }}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded font-mono text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Editable Leg Destination Location / Town */}
+              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
+                <PlaceAutocomplete
+                  label="Destination Location / Town (Target Delivery)"
+                  value={editShipmentForm.destName}
+                  placeholder="Type final destination town, port, or address..."
+                  required
+                  onPickOnMap={() => setMapPickerContext({ modal: 'edit', field: 'destination' })}
+                  onSelect={(place: PlaceResult) => {
+                    setEditShipmentForm((prev) => ({
+                      ...prev,
+                      destName: place.name,
+                      destPortCode: place.portCode,
+                      destCountry: place.country,
+                      destLat: place.lat,
+                      destLng: place.lng,
+                    }));
+                  }}
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs pt-1 items-center">
+                  <div>
+                    <span className="text-[11px] font-semibold text-slate-500 block mb-0.5">Destination Country / Region</span>
+                    <input
+                      type="text"
+                      value={editShipmentForm.destCountry}
+                      onChange={(e) =>
+                        setEditShipmentForm((prev) => ({ ...prev, destCountry: e.target.value }))
+                      }
+                      placeholder="Country"
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-semibold text-slate-500 block mb-0.5">Destination Latitude</span>
+                    <input
+                      type="number"
+                      step="any"
+                      value={editShipmentForm.destLat}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        if (Number.isFinite(val)) {
+                          setEditShipmentForm((prev) => ({ ...prev, destLat: val }));
+                        }
+                      }}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded font-mono text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-0.5">
+                      <span className="text-[11px] font-semibold text-slate-500">Destination Longitude</span>
+                      <button
+                        type="button"
+                        onClick={() => setMapPickerContext({ modal: 'edit', field: 'destination' })}
+                        className="text-[11px] text-[#2563EB] hover:text-[#1D4ED8] font-semibold flex items-center gap-1 hover:underline"
+                      >
+                        <MapPin className="w-3 h-3 text-[#2563EB]" />
+                        Pick on Map
+                      </button>
+                    </div>
+                    <input
+                      type="number"
+                      step="any"
+                      value={editShipmentForm.destLng}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        if (Number.isFinite(val)) {
+                          setEditShipmentForm((prev) => ({ ...prev, destLng: val }));
+                        }
+                      }}
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded font-mono text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -2029,7 +2368,7 @@ export default function AdminDashboardPage() {
                   onChange={(e) =>
                     setEditShipmentForm({ ...editShipmentForm, currentLocationName: e.target.value })
                   }
-                  placeholder="e.g. Port of Rotterdam Customs Hub or Final Delivery Address"
+                  placeholder="e.g. JFK International Cargo Hub or Regional Ground Depot"
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
@@ -2061,28 +2400,47 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                <div>
-                  <span className="text-xs font-bold text-slate-800 block">
-                    Auto-ETA Marker Movement
-                  </span>
-                  <span className="text-[11px] text-slate-500">
-                    {editShipmentForm.status === 'On Hold / Customs'
-                      ? 'Marker is held in place while status is On Hold / Customs.'
-                      : 'Moves icon smoothly by elapsed time between Departure and ETA.'}
-                  </span>
+              <div className="space-y-2.5 px-3.5 py-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-bold text-slate-800 block">
+                      Auto-ETA Marker Movement
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {editShipmentForm.status === 'On Hold / Customs'
+                        ? 'Marker is held in place while status is On Hold / Customs.'
+                        : 'Moves icon smoothly along route between Departure and ETA.'}
+                    </span>
+                  </div>
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={editShipmentForm.autoEtaEnabled}
+                      onChange={(e) =>
+                        setEditShipmentForm({ ...editShipmentForm, autoEtaEnabled: e.target.checked })
+                      }
+                      className="rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+                    />
+                    <span>{editShipmentForm.autoEtaEnabled ? 'Auto-ETA ON' : 'Manual Pin Locked'}</span>
+                  </label>
                 </div>
-                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={editShipmentForm.autoEtaEnabled}
-                    onChange={(e) =>
-                      setEditShipmentForm({ ...editShipmentForm, autoEtaEnabled: e.target.checked })
-                    }
-                    className="rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
-                  />
-                  <span>{editShipmentForm.autoEtaEnabled ? 'Auto-ETA ON' : 'Manual Pin Locked'}</span>
-                </label>
+
+                <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-500">
+                    Reset live marker pin to Origin ({editShipmentForm.originLat.toFixed(2)}°, {editShipmentForm.originLng.toFixed(2)}°) for new leg start
+                  </span>
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold text-[#2563EB]">
+                    <input
+                      type="checkbox"
+                      checked={editShipmentForm.resetMarkerToOrigin}
+                      onChange={(e) =>
+                        setEditShipmentForm({ ...editShipmentForm, resetMarkerToOrigin: e.target.checked })
+                      }
+                      className="rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+                    />
+                    <span>Reset Marker to Leg Origin</span>
+                  </label>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2107,7 +2465,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setEditShipmentForm({ ...editShipmentForm, checkpointNote: e.target.value })
                     }
-                    placeholder="e.g. Cleared customs & handed off to local linehaul carrier"
+                    placeholder="e.g. Arrived at airport; handed off to ground carrier for final leg"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>

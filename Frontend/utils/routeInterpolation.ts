@@ -360,4 +360,53 @@ export function calculateLivePosition(parcel: any, now: number = Date.now()): La
   return slerp({ lat: originLat, lng: originLng }, { lat: destLat, lng: destLng }, t);
 }
 
+/**
+ * Interpolates a position along a coordinate polyline by arc-length fraction [0, 1].
+ * Keeps Ground/Ocean markers aligned directly on highway/maritime geometry when Auto-ETA is ON.
+ */
+export function interpolateAlongPolyline(
+  coords: [number, number][],
+  fraction: number
+): LatLng | null {
+  if (!Array.isArray(coords) || coords.length === 0) return null;
+  if (coords.length === 1 || fraction <= 0) {
+    return { lat: coords[0][0], lng: coords[0][1] };
+  }
+  if (fraction >= 1) {
+    const last = coords[coords.length - 1];
+    return { lat: last[0], lng: last[1] };
+  }
+
+  let totalLen = 0;
+  const segLens: number[] = [];
+  for (let i = 0; i < coords.length - 1; i++) {
+    const dLat = coords[i + 1][0] - coords[i][0];
+    const dLng = coords[i + 1][1] - coords[i][1];
+    const len = Math.sqrt(dLat * dLat + dLng * dLng);
+    segLens.push(len);
+    totalLen += len;
+  }
+
+  if (totalLen <= 1e-9) {
+    return { lat: coords[0][0], lng: coords[0][1] };
+  }
+
+  const targetDist = Math.min(1, Math.max(0, fraction)) * totalLen;
+  let accum = 0;
+  for (let i = 0; i < segLens.length; i++) {
+    const segLen = segLens[i];
+    if (accum + segLen >= targetDist && segLen > 0) {
+      const localT = (targetDist - accum) / segLen;
+      return {
+        lat: coords[i][0] + (coords[i + 1][0] - coords[i][0]) * localT,
+        lng: coords[i][1] + (coords[i + 1][1] - coords[i][1]) * localT,
+      };
+    }
+    accum += segLen;
+  }
+
+  const tail = coords[coords.length - 1];
+  return { lat: tail[0], lng: tail[1] };
+}
+
 export default calculateLivePosition;

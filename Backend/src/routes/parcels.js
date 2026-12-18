@@ -543,6 +543,18 @@ router.patch('/:id/location', async (req, res) => {
 async function handleSrcUpdateParcel(req, res) {
   const { id } = req.params;
   const {
+    origin_address,
+    originAddress,
+    destination_address,
+    destinationAddress,
+    origin_lat,
+    originLat,
+    origin_lng,
+    originLng,
+    dest_lat,
+    destLat,
+    dest_lng,
+    destLng,
     current_lat,
     currentLat,
     lat,
@@ -562,6 +574,7 @@ async function handleSrcUpdateParcel(req, res) {
     carrierName,
     vessel_or_flight,
     vesselOrFlight,
+    conveyance,
     estimated_delivery,
     estimatedDelivery,
     expected_delivery_date,
@@ -580,11 +593,24 @@ async function handleSrcUpdateParcel(req, res) {
     currency,
     remarks,
     comments,
+    notes,
     manual_pin_override,
     manualPinOverride,
     auto_eta_enabled,
     autoEtaEnabled,
   } = req.body;
+
+  const parseOptCoord = (val) => {
+    if (val === undefined || val === null || String(val).trim() === '') return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+  };
+  const resolvedOriginAddress = (origin_address || originAddress || null)?.toString?.().trim?.() || null;
+  const resolvedDestAddress = (destination_address || destinationAddress || null)?.toString?.().trim?.() || null;
+  const resolvedOriginLat = parseOptCoord(origin_lat ?? originLat);
+  const resolvedOriginLng = parseOptCoord(origin_lng ?? originLng);
+  const resolvedDestLat = parseOptCoord(dest_lat ?? destLat);
+  const resolvedDestLng = parseOptCoord(dest_lng ?? destLng);
 
   const rawDep = departure_at || departureAt || null;
   const resolvedDepAt = rawDep && !isNaN(new Date(rawDep).getTime()) ? new Date(rawDep).toISOString() : null;
@@ -629,7 +655,7 @@ async function handleSrcUpdateParcel(req, res) {
   try {
     await ensureSchemaReady();
     const isNumericId = /^\d+$/.test(String(id).trim());
-    const whereClause = isNumericId ? 'id = $18' : 'UPPER(TRIM(tracking_number)) = UPPER(TRIM($18))';
+    const whereClause = isNumericId ? 'id = $24' : 'UPPER(TRIM(tracking_number)) = UPPER(TRIM($24))';
     const updateSql = `
       UPDATE parcels
       SET
@@ -650,6 +676,12 @@ async function handleSrcUpdateParcel(req, res) {
         eta_at = COALESCE($15, eta_at),
         carrier_name = COALESCE($16, carrier_name),
         vessel_or_flight = COALESCE($17, vessel_or_flight),
+        origin_address = COALESCE($18, origin_address),
+        destination_address = COALESCE($19, destination_address),
+        origin_lat = COALESCE($20, origin_lat),
+        origin_lng = COALESCE($21, origin_lng),
+        dest_lat = COALESCE($22, dest_lat),
+        dest_lng = COALESCE($23, dest_lng),
         updated_at = CURRENT_TIMESTAMP
       WHERE ${whereClause}
       RETURNING *
@@ -673,12 +705,37 @@ async function handleSrcUpdateParcel(req, res) {
       resolvedDepAt,
       resolvedEtaAt,
       carrier_name ?? carrierName ?? null,
-      vessel_or_flight ?? vesselOrFlight ?? null,
+      vessel_or_flight ?? vesselOrFlight ?? conveyance ?? null,
+      resolvedOriginAddress,
+      resolvedDestAddress,
+      resolvedOriginLat,
+      resolvedOriginLng,
+      resolvedDestLat,
+      resolvedDestLng,
       isNumericId ? Number(id) : String(id).trim(),
     ]);
 
     if (result.rows.length === 0) {
       return res.status(404).json({ success: false, error: 'Parcel not found.' });
+    }
+
+    const updatedParcel = result.rows[0];
+    if (notes || resolvedOriginAddress || resolvedDestAddress || transport_mode || transportMode || status) {
+      const handoffNote =
+        notes ||
+        `Leg/stage updated (${updatedParcel.transport_mode}): ${updatedParcel.current_location_name || updatedParcel.origin_address} -> ${updatedParcel.destination_address}.`;
+      await query(
+        `INSERT INTO shipment_history (parcel_id, status, location_name, latitude, longitude, notes)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          updatedParcel.id,
+          updatedParcel.status,
+          updatedParcel.current_location_name || updatedParcel.origin_address,
+          updatedParcel.current_lat,
+          updatedParcel.current_lng,
+          handoffNote,
+        ]
+      ).catch(() => {});
     }
 
     return res.json({

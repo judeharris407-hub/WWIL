@@ -469,17 +469,21 @@ export async function calculateModeAwareRoute(options: {
   status?: string;
   existingRoute?: [number, number][];
 }): Promise<RouteLegs> {
-  const { origin, destination, current, transportMode, status, existingRoute } = options;
+  const { origin, destination, current, transportMode, status } = options;
   const mode = normalizeTransportMode(transportMode);
   const currentPos = current || origin;
+  const isDistinctMidWaypoint = Boolean(
+    current &&
+      (Math.abs(current[0] - origin[0]) > 0.005 || Math.abs(current[1] - origin[1]) > 0.005) &&
+      (Math.abs(current[0] - destination[0]) > 0.005 || Math.abs(current[1] - destination[1]) > 0.005)
+  );
 
   // 1. Ground Freight: Query OSRM over road network
   if (mode === 'Ground') {
-    // If in transit, pass current position as waypoint
-    const waypoints = (status !== 'Order Received' && current) ? [current] : undefined;
+    const waypoints = status !== 'Order Received' && isDistinctMidWaypoint && current ? [current] : undefined;
     const roadPoints = await fetchRoadRoute(origin, destination, waypoints);
 
-    if (roadPoints && roadPoints.length > 2) {
+    if (roadPoints && roadPoints.length >= 2) {
       const split = splitRouteAtCurrentPosition(roadPoints, currentPos, status);
       return {
         fullRoute: roadPoints,
@@ -489,11 +493,27 @@ export async function calculateModeAwareRoute(options: {
         mode: 'Ground',
       };
     }
+
+    const groundFallback = unwrapLongitudes(
+      isDistinctMidWaypoint ? [origin, currentPos, destination] : [origin, destination]
+    );
+    const groundSplit = splitRouteAtCurrentPosition(groundFallback, currentPos, status);
+    return {
+      fullRoute: groundFallback,
+      completedLeg: groundSplit.completedLeg,
+      remainingLeg: groundSplit.remainingLeg,
+      isHighway: false,
+      mode: 'Ground',
+    };
   }
 
   // 2. Ocean Freight: Maritime corridors through straits & choke points
   if (mode === 'Ocean') {
-    const oceanPoints = generateMaritimeRoute(origin, destination, current ? [current] : undefined);
+    const oceanPoints = generateMaritimeRoute(
+      origin,
+      destination,
+      isDistinctMidWaypoint && current ? [current] : undefined
+    );
     const split = splitRouteAtCurrentPosition(oceanPoints, currentPos, status);
     return {
       fullRoute: oceanPoints,
@@ -505,40 +525,23 @@ export async function calculateModeAwareRoute(options: {
   }
 
   // 3. Air Freight: Geodesic Great-Circle spherical interpolation
-  if (mode === 'Air') {
-    let airPoints: [number, number][];
+  let airPoints: [number, number][];
 
-    if (current && status !== 'Order Received' && status !== 'Delivered') {
-      const leg1 = generateGreatCircleArc(origin, current, 25);
-      const leg2 = generateGreatCircleArc(current, destination, 25);
-      leg2.shift();
-      airPoints = unwrapLongitudes([...leg1, ...leg2]);
-    } else {
-      airPoints = generateGreatCircleArc(origin, destination, 50);
-    }
-
-    const split = splitRouteAtCurrentPosition(airPoints, currentPos, status);
-    return {
-      fullRoute: airPoints,
-      completedLeg: split.completedLeg,
-      remainingLeg: split.remainingLeg,
-      isHighway: false,
-      mode: 'Air',
-    };
+  if (isDistinctMidWaypoint && current && status !== 'Order Received' && status !== 'Delivered') {
+    const leg1 = generateGreatCircleArc(origin, current, 25);
+    const leg2 = generateGreatCircleArc(current, destination, 25);
+    leg2.shift();
+    airPoints = unwrapLongitudes([...leg1, ...leg2]);
+  } else {
+    airPoints = generateGreatCircleArc(origin, destination, 50);
   }
 
-  // Fallback to existing route if provided or direct line
-  const fallbackPoints = existingRoute && existingRoute.length > 1
-    ? unwrapLongitudes(existingRoute)
-    : unwrapLongitudes([origin, currentPos, destination]);
-
-  const split = splitRouteAtCurrentPosition(fallbackPoints, currentPos, status);
-
+  const split = splitRouteAtCurrentPosition(airPoints, currentPos, status);
   return {
-    fullRoute: fallbackPoints,
+    fullRoute: airPoints,
     completedLeg: split.completedLeg,
     remainingLeg: split.remainingLeg,
     isHighway: false,
-    mode,
+    mode: 'Air',
   };
 }

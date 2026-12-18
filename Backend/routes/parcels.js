@@ -492,11 +492,17 @@ async function handleUpdateParcel(req, res) {
     sender_name,
     recipient_name,
     origin_address,
+    originAddress,
     destination_address,
+    destinationAddress,
     origin_lat,
+    originLat,
     origin_lng,
+    originLng,
     dest_lat,
+    destLat,
     dest_lng,
+    destLng,
     current_lat,
     currentLat,
     lat,
@@ -550,6 +556,18 @@ async function handleUpdateParcel(req, res) {
     notes,
   } = req.body;
 
+  const resolvedOriginAddress = (origin_address || originAddress || null)?.toString?.().trim?.() || null;
+  const resolvedDestinationAddress = (destination_address || destinationAddress || null)?.toString?.().trim?.() || null;
+  const parseOptionalCoord = (val) => {
+    if (val === undefined || val === null || String(val).trim() === '') return null;
+    const num = Number(val);
+    return Number.isFinite(num) ? num : null;
+  };
+  const resolvedOriginLat = parseOptionalCoord(origin_lat ?? originLat);
+  const resolvedOriginLng = parseOptionalCoord(origin_lng ?? originLng);
+  const resolvedDestLat = parseOptionalCoord(dest_lat ?? destLat);
+  const resolvedDestLng = parseOptionalCoord(dest_lng ?? destLng);
+
   const resolvedSenderPhone = (sender_phone || senderPhone || null)?.toString?.().trim?.() || null;
   const resolvedRecipientPhone = (recipient_phone || recipientPhone || null)?.toString?.().trim?.() || null;
   const resolvedRecipientEmail = (recipient_email || recipientEmail || null)?.toString?.().trim?.() || null;
@@ -557,7 +575,7 @@ async function handleUpdateParcel(req, res) {
   let resolvedTransportMode = transport_mode || transportMode || null;
   if (resolvedTransportMode === 'Air') resolvedTransportMode = 'Air Freight';
   if (resolvedTransportMode === 'Ocean') resolvedTransportMode = 'Ocean Freight';
-  if (resolvedTransportMode === 'Ground') resolvedTransportMode = 'Ground Logistics';
+  if (resolvedTransportMode === 'Ground') resolvedTransportMode = 'Ground / Road Freight';
   const resolvedCarrierName = (carrier_name || carrierName || null)?.toString?.().trim?.() || null;
   const resolvedVesselOrFlight = (vessel_or_flight || vesselOrFlight || conveyance || null)?.toString?.().trim?.() || null;
   const resolvedWeightKg = (weight_kg ?? weightKg) !== undefined && (weight_kg ?? weightKg) !== null && String(weight_kg ?? weightKg).trim() !== ''
@@ -646,6 +664,16 @@ async function handleUpdateParcel(req, res) {
     const modeChanged = Boolean(
       resolvedTransportMode && resolvedTransportMode !== existingParcel.transport_mode
     );
+    const originChanged = Boolean(
+      (resolvedOriginAddress && resolvedOriginAddress !== existingParcel.origin_address) ||
+        (resolvedOriginLat !== null && Math.abs(resolvedOriginLat - Number(existingParcel.origin_lat)) > 1e-6) ||
+        (resolvedOriginLng !== null && Math.abs(resolvedOriginLng - Number(existingParcel.origin_lng)) > 1e-6)
+    );
+    const destChanged = Boolean(
+      (resolvedDestinationAddress && resolvedDestinationAddress !== existingParcel.destination_address) ||
+        (resolvedDestLat !== null && Math.abs(resolvedDestLat - Number(existingParcel.dest_lat)) > 1e-6) ||
+        (resolvedDestLng !== null && Math.abs(resolvedDestLng - Number(existingParcel.dest_lng)) > 1e-6)
+    );
 
     if (!resolvedEtaAt && resolvedEstimatedDelivery) {
       resolvedEtaAt = parseEtaToTimestamp(
@@ -709,12 +737,12 @@ async function handleUpdateParcel(req, res) {
     const updateValues = [
       sender_name ?? null,
       recipient_name ?? null,
-      origin_address ?? null,
-      destination_address ?? null,
-      origin_lat ?? null,
-      origin_lng ?? null,
-      dest_lat ?? null,
-      dest_lng ?? null,
+      resolvedOriginAddress,
+      resolvedDestinationAddress,
+      resolvedOriginLat,
+      resolvedOriginLng,
+      resolvedDestLat,
+      resolvedDestLng,
       resolvedTransportMode,
       status ?? null,
       resolvedEstimatedDelivery,
@@ -745,9 +773,9 @@ async function handleUpdateParcel(req, res) {
     const updateRes = await client.query(updateSql, updateValues);
     const updatedParcel = updateRes.rows[0];
 
-    // 3. If status changed, location/mode updated, or coordinates adjusted, append to shipment_history
+    // 3. If status changed, leg/location/mode updated, or coordinates adjusted, append to shipment_history
     let auditLogEntry = null;
-    if (statusChanged || hasCurrentCoords || locationChanged || modeChanged) {
+    if (statusChanged || hasCurrentCoords || locationChanged || modeChanged || originChanged || destChanged) {
       const historySql = `
         INSERT INTO shipment_history (
           parcel_id,
@@ -763,10 +791,15 @@ async function handleUpdateParcel(req, res) {
         RETURNING *
       `;
 
-      const defaultNote = statusChanged
-        ? `Consignment status updated to "${updatedParcel.status}" (${updatedParcel.current_location_name || updatedParcel.origin_address}).`
-        : locationChanged || modeChanged
-        ? `Route handover updated: ${updatedParcel.transport_mode} at ${updatedParcel.current_location_name || updatedParcel.origin_address}.`
+      const legLocation = updatedParcel.current_location_name || updatedParcel.origin_address;
+      const defaultNote = modeChanged
+        ? `Transferred from ${existingParcel.transport_mode} to ${updatedParcel.transport_mode} at ${legLocation}; continuing toward ${updatedParcel.destination_address}.`
+        : originChanged || destChanged
+        ? `Route leg updated (${updatedParcel.transport_mode}): ${updatedParcel.origin_address} -> ${updatedParcel.destination_address}.`
+        : statusChanged
+        ? `Consignment status updated to "${updatedParcel.status}" (${legLocation}).`
+        : locationChanged
+        ? `Active hub updated to ${updatedParcel.current_location_name} (${updatedParcel.transport_mode}).`
         : 'Manual pin position saved via dispatch console.';
 
       const historyValues = [

@@ -223,6 +223,7 @@ app.use('/api/auth', adminRoutes); // Alias for flexible client compatibility
 
 // Parcel Management (POST /api/parcels, PUT /api/parcels/:id, PATCH /api/parcels/:id/location)
 app.use('/api/parcels', parcelRoutes);
+app.use('/api/shipments', parcelRoutes);
 app.use('/parcels', parcelRoutes);
 
 // Public Shipment Tracking (GET /api/tracking/:trackingNumber and fallback GET /tracking/:trackingNumber)
